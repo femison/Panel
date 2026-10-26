@@ -1,0 +1,22 @@
+# compiled panel and editor temp files
+/Bin/
+/temp/
+/.idea/
+# backups made by install.py and earlier
+/_backup_before_protocols/
+/_backup_before_reagents/
+# generator output and test build files
+/_claude_tools/out/
+/_claude_tools/test/z_*
+/_claude_tools/test/pr_loc.c
+/_claude_tools/test/pr_dev.c
+/_claude_tools/test/out_*.txt
+/_claude_tools/test/ui_dump.bin
+__pycache__/
+*.pyc
+# not published (public repository): instrument documents and user accounts / passwords of the panel
+/_claude_tools/docs/
+/Протоколы - описание.pdf
+/HMI/System/UserPermissionConfigInfo.cfg
+/HMI/System/UserLevelConfigInfo.cfg
+/HMI/System/GlobalConfigInfo.cfg

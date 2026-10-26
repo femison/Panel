@@ -1,0 +1,1740 @@
+#include <macro.h>
+
+/* ============================================================
+   pr_main - protocol manager (list / editor / step / device)
+   A button writes the command code to LW3000 (ui+0), then runs
+   this macro.
+   Storage (panel, retentive):  RW2000 + slot*100, slot 0..39
+     +0  step_count        +1 flags (1=used, 2=base, 4=param edit)
+     +4..+83 steps: TYPE, PARAM, TIME, 0   (same as Modbus)
+     +84..+99 name, UTF-16, 16 chars
+   Device: 4x50000 + slot*100 (header + 20 steps = 84 words)
+   ============================================================ */
+
+#define NSLOT   40
+#define MAXST   20
+#define SLOTW   100
+#define DEVW    84
+#define BASEN   3
+
+/* ---- ui (LW3000+) ---- */
+#define U_CMD    0
+#define U_TOP    1
+#define U_SEL    2
+#define U_ROW    3
+#define U_PEND   4
+#define U_PENDS  5
+#define U_EDSLOT 10
+#define U_EDMODE 11
+#define U_DIRTY  12
+#define U_CUR    13
+#define U_ETOP   14
+#define U_EROW   15
+#define U_ETYPE  20
+#define U_EPARAM 21
+#define U_ETIME  22   /* numeric input: step time, s     */
+#define U_ETEMPC 23   /* numeric input: dry temperature, C */
+#define U_EREAG  24
+#define U_OPSEL  25
+#define U_RSEL   26
+#define U_NEWST  27
+#define U_LROWS  100  /* 6 x 40 */
+#define U_LMSG   340
+#define U_BUF    400
+#define U_EROWS  500  /* 6 x 40 */
+#define U_EMSG   760
+#define U_POP    800
+#define U_SHDR   900
+#define U_SOP    940  /* 3 x 16 */
+#define U_EINFO  840   /* editor status line, 40 */
+#define U_STEMP  880   /* 12: dry temperature text */
+#define U_RMAP   892   /* 7: reagent ID shown in choice cell 1..7 */
+#define U_SREAG  990   /* 7 x 30: reagent choices "ID n . name" (990..1199) */
+
+#define ROWW   40
+#define MSGW   40
+#define OPW    16
+#define RGW    30
+#define LROWS  6
+#define EROWS  6
+
+#define S_CNT  0
+#define S_FLG  1
+#define S_STEP 4
+#define S_NAME 84
+#define NAMEW  16
+
+#define F_USED  1
+#define F_BASE  2
+#define F_PARAM 4
+
+#define T_REAG 0
+#define T_WASH 1
+#define T_DRY  2
+
+#define M_NONE  0
+#define M_EDIT  1
+#define M_VIEW  2
+#define M_PARAM 3
+
+#define NOSEL 0xFFFF
+#define RK_PROTO 100
+#define MAGIC 0x5052
+
+#define REAG_MAX 7
+#define TEMPC_MIN 20
+#define TEMPC_MAX 90
+#define TEMPC_DEF 50
+#define TIME_DEF 60
+
+/* ---------- commands ---------- */
+#define C_LIST_OPEN   1
+#define C_LIST_UP     2
+#define C_LIST_DOWN   3
+#define C_LIST_SEL    4
+#define C_CREATE      5
+#define C_EDIT        6
+#define C_COPY        7
+#define C_DELETE      8
+#define C_BASE        9
+#define C_TODEV      10
+#define C_FROMDEV    11
+#define C_DEV_OPEN   12   /* device page B_79: open / refresh            */
+#define C_VAL_SEL    13   /* write selected protocol + PROTOCOL_VALIDATE(N) */
+#define C_VAL_ALL    14   /* write all + PROTOCOL_VALIDATE(0)            */
+#define C_RESTORE    15   /* PROTOCOL_RESTORE (2nd press)                */
+#define C_DEV_LAST   15
+#define C_ED_ROW     20   /* open step (row in U_EROW)    */
+#define C_ED_UP      21   /* page up                      */
+#define C_ED_DOWN    22   /* page down                    */
+#define C_ST_ADD     27   /* add step after current, open */
+#define C_ST_DEL     28
+#define C_ST_UP      29
+#define C_ST_DOWN    30
+#define C_BACK_ASK   31
+#define C_SAVE_EXIT  32
+#define C_DISC_EXIT  33
+#define C_SAVE       34
+#define C_NAME       35
+#define C_OP_SET     40   /* U_OPSEL = 0..2  */
+#define C_REAG_SET   41   /* U_RSEL = choice cell 1..7 -> reagent ID from U_RMAP */
+#define C_STEP_OK    42
+#define C_STEP_CANCEL 43
+#define C_TEMP_DEC   44
+#define C_TEMP_INC   45
+#define TEMPC_STEP   5
+
+/* ---------- analysis page (B_6) and protocol chooser (B_77) ---------- */
+#define C_AN_OPEN    60   /* open / refresh page            */
+#define C_AN_CHOOSE  61   /* U_ANR = rack -> open chooser    */
+#define C_AN_START   62   /* U_ANR = rack                    */
+#define C_AN_ABORT   63   /* U_ANR = rack                    */
+#define C_AL_UP      64
+#define C_AL_DOWN    65
+#define C_AL_ROW     66   /* U_ALROW = row                   */
+#define C_AL_OK      67
+#define C_AL_CANCEL  68
+#define C_AN_ASK     69   /* U_ANR = rack -> text for the confirmation window B_78 */
+#define C_AN_RESUME  70   /* U_ANR = rack -> PROTOCOL_RESUME              */
+#define C_AN_LAST    70
+#define C_RG_OPEN    80   /* reagent page: read 4x40300.. and show (main menu -> B_3) */
+#define C_RG_BACK    81   /* back from the window "Reagent N": show (cached controller IDs) */
+#define C_RG_SET     82   /* "Set": write the IDs to 4x40300.. */
+#define C_RG_ASK     83   /* "Back": text for the popup B_80 */
+#define C_RG_YES     84   /* B_80 "Yes": write if changed */
+#define C_RG_LAST    84
+#define C_PS_OPEN    90   /* U_PPAGE = page: read the registers (service menu -> B_2 / B_9) */
+#define C_PS_SAVE    91   /* "Save": write the changed registers */
+#define C_PS_ASK     92   /* "Exit": text for the popup B_81 */
+#define C_PS_YES     93   /* B_81 "Yes": write if changed */
+#define C_PS_LAST    93
+#define C_OB_OPEN   100   /* U_OBJ = object: read its coordinates (+ reagent ID of a bath) */
+#define C_OB_SAVE   101   /* write X, Y (+ ID) of the object */
+#define C_OB_XM     102   /* manipulator one step X-, X+, Y+, Y- (absolute move 4x41001..41004) */
+#define C_OB_XP     103
+#define C_OB_YP     104
+#define C_OB_YM     105
+#define C_OB_GOTO   106   /* move the manipulator to X, Y of the object (Z unchanged) */
+#define C_OB_TEACH  107   /* object X, Y := manipulator X, Y and write */
+#define C_OB_ASK    108   /* exit: text of the popup B_83 */
+#define C_OB_YES    109   /* B_83 "Yes": write if changed */
+#define C_OB_LAST   109
+
+/* ---------- controller command registers (Modbus map 4x41021..41082) ----------
+   Start: the parameter register is written first, then CMDV_START to the command register.
+   Reading a command register (ASSUMPTION, change only cs_state/cs_prog/cs_err):
+     0       - no command
+     0xFFFF  - written by HMI, not taken yet
+     low byte  = progress 0..100 (127 = no percentage)
+     high byte = error code (ModbusCommandError), 0 = none
+     SUCCESS = progress 100 and no error                                       */
+#define CMDV_START 0xFFFF
+#define R_VN  0    /* 4x41021 protocol number for check (0 = all)  */
+#define R_VC  1    /* 4x41022 PROTOCOL_VALIDATE                    */
+#define R_SV  2    /* 4x41030 PROTOCOL_SAVE                        */
+#define R_RS  3    /* 4x41040 PROTOCOL_RESTORE                     */
+#define R_P1  4    /* 4x41051 protocol for rack 1                  */
+#define R_S1  5    /* 4x41052 PROTOCOL_START_1                     */
+#define R_P2  6    /* 4x41061 protocol for rack 2                  */
+#define R_S2  7    /* 4x41062 PROTOCOL_START_2                     */
+#define R_RR  8    /* 4x41071 rack for resume                      */
+#define R_RC  9    /* 4x41072 PROTOCOL_RESUME                      */
+#define R_CR  10   /* 4x41081 rack for cancel                      */
+#define R_CC  11   /* 4x41082 PROTOCOL_CANCEL                      */
+#define NREG  12
+#define CS_NONE 0
+#define CS_SENT 1
+#define CS_RUN  2
+#define CS_OK   3
+#define CS_ERR  4
+#define E_INTERRUPTED 3
+#define E_MAX 28
+
+#define U_ANR    1200
+#define U_ANSEL  1201     /* 2: chosen slot + 1 for rack 1, 2 (0 = none) */
+#define U_ALTOP  1203
+#define U_ALROW  1204
+#define U_ALCUR  1205
+#define U_APEND  1206
+#define U_APENDR 1207
+#define U_ALCNT  1208
+#define U_AREAD  1209     /* 1 = state registers were read at least once */
+#define U_APANEL 1220     /* rack r: 4 lines x 30 at 1220 + r*120 */
+#define APW      30
+#define APSTEP   120
+#define U_ALROWS 1460     /* 6 x 40 */
+#define U_ALHDR  1700
+#define U_AMSG   1740
+#define U_ALMAP  1780     /* 40: used slots */
+#define ALROWS   6
+#define U_APOP   1830     /* 3 lines x 40: confirmation window text */
+/* device page B_79 */
+#define U_DLINES 1960     /* 4 lines x 48: selected protocol, check, save, restore */
+#define DLW      48
+#define U_DMSG   2160     /* 48: message */
+#define U_CVC    2220     /* 12: last values read from the command registers (cache) */
+#define U_CVOK   2232     /* 1 = cache valid */
+#define U_NREAG  2233     /* status bar of B_6: reagent positions with an ID (shown as a number) */
+#define U_NBATH  2234     /* status bar of B_6: baths with a reagent ID (4x40200..40216 != 0) */
+#define NBATH    17
+/* reagent page B_3 (+ popup B_80) */
+#define U_RDEV   2250     /* 7: reagent IDs read from the controller 4x40300..40306 */
+#define U_RDOK   2257     /* 1 = U_RDEV was read */
+#define U_RST    2260     /* 7: cell colour: 0 ok, 1 differs from the controller (yellow), 2 empty */
+#define U_RLINE  2270     /* 7 x 2 lines x RLW: "N . name" / "ID n . in controller" */
+#define RLW      28
+#define U_RMSG   2670     /* 40: message */
+#define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
+/* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
+#define U_PV     2800     /* 16: values being edited (number inputs of the windows) */
+#define U_PO     2816     /* 16: values as read from / written to the controller */
+#define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
+#define U_PRD    2833     /* 1 = U_PO was read */
+#define U_PMSG   2840     /* 40: message */
+#define U_PQ     2880     /* 2 x 40: text of the popup B_81 (..2959) */
+#define PAR_MAX  16
+/* object window B_82 (service "Baths and blocks"): objects 0..16 baths, 17-18 racks, 19 dryer, 20 washer */
+#define U_OBJ    2960     /* object index (set by the button of B_10) */
+#define U_OX     2961     /* 3: X, Y, reagent ID being edited */
+#define U_OO     2964     /* 3: X, Y, reagent ID as in the controller */
+#define U_ORD    2967     /* 1 = U_OO was read */
+#define U_OSTEP  2968     /* manipulator step, mm x 0.1 */
+#define U_ONAME  2970     /* 20: object name */
+#define U_OMSG   2990     /* 40: message */
+#define U_OQ     3030     /* 2 x 40: text of the popup B_83 (..3109) */
+#define NOBJ     21
+#define OSTEP_DEF 10
+
+typedef unsigned short u16;
+
+/*@@STRINGS@@*/
+
+static u16 g_slot[SLOTW];
+static u16 g_buf[SLOTW];
+static u16 g_tmp[SLOTW];
+static u16 g_line[64];
+static int g_pos;
+static int g_err_slot;
+static int g_err_step;
+static const u16 *g_err_txt;
+
+/* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
+#define UIW 3110
+#define UICH 50
+/* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
+   15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
+   45 controller reagent IDs, 56 service pages, 59 object window */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59 };
+static u16 g_ui[UIW];
+static u16 g_st[NSLOT * SLOTW];
+static u16 g_stdirty[NSLOT];
+static u16 g_stm[2];
+static int g_stm_dirty;
+static u16 g_rn[REAG_MAX * 16];
+static u16 g_rk[NAMEW];
+static int g_rk_dirty;
+static int g_rkidx_set;
+static u16 g_dev[NSLOT * DEVW];
+static int g_dev_write;
+static u16 g_cv[NREG];        /* command registers read from the controller */
+static int g_cw[NREG];        /* values to write, -1 = nothing */
+static int g_dev_one;         /* >= 0: write only this protocol block */
+static u16 g_reag[REAG_MAX];
+static u16 g_devslot[DEVW];
+static int g_devslot_ok;
+static u16 g_bath[NBATH];     /* reagent ID in bath 1..17 (4x40200..), read on C_AN_OPEN */
+static int g_rg_write;        /* 1 = write g_reag to 4x40300.. (only by "Set" / "Yes") */
+/* registers of the service pages: offset from 4x40000 (Modbus map), in the order of the window rows */
+static const unsigned char PAR_OFF[2][PAR_MAX] = {
+    { 100, 101, 102, 103, 104, 105, 106, 107, 108, 90, 91, 92 },               /* settings */
+    { 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 24, 25, 93, 94, 95, 96 } };      /* parameters (+ page 2) */
+static const unsigned char PAR_N[2] = { 12, 16 };
+static int g_ps_write;        /* 1 = write the changed registers of page U_PPAGE */
+static int g_ob_write;        /* 1 = write X, Y (+ ID) of object U_OBJ */
+static int g_mv_write;        /* 1 = write g_mv to 4x41001..41003, then 0xFFFF to 4x41004 */
+static u16 g_mv[3];           /* target X, Y, Z of the absolute move */
+static u16 g_mpos[3];         /* manipulator X, Y, Z (3x30110..), read for the moves */
+static int ob_xreg(int o)     /* coordinate X of the object: offset from 4x40000 (Y = +1) */
+{
+    if (o < 17) return 40 + o * 2;          /* bath 1..17: 4x40040.. */
+    if (o < 19) return 30 + (o - 17) * 2;   /* rack 1, 2: 4x40030, 40032 */
+    return o == 19 ? 85 : 80;               /* dryer 4x40085, washer 4x40080 */
+}
+
+static int ui_get(int off)            { return (int)g_ui[off]; }
+static unsigned char g_uid[UIW];     /* 1 = word changed by this run -> written back */
+static void ui_set(int off, int v)    { g_ui[off] = (u16)v; g_uid[off] = 1; }
+static void ui_rd(int off, u16 *d, int w) { int i; for (i = 0; i < w; i++) d[i] = g_ui[off + i]; }
+static void ui_wr(int off, u16 *s, int w) { int i; for (i = 0; i < w; i++) { g_ui[off + i] = s[i]; g_uid[off + i] = 1; } }
+static void rd_slot(int n, u16 *d)    { int i; for (i = 0; i < SLOTW; i++) d[i] = g_st[n * SLOTW + i]; }
+static void wr_slot(int n, u16 *s)    { int i; for (i = 0; i < SLOTW; i++) g_st[n * SLOTW + i] = s[i]; g_stdirty[n] = 1; }
+static void rd_buf(void)              { ui_rd(U_BUF, g_buf, SLOTW); }
+static void wr_buf(void)              { ui_wr(U_BUF, g_buf, SLOTW); }
+static void rk_set(const u16 *nm)     { int i; for (i = 0; i < NAMEW; i++) g_rk[i] = nm[i]; g_rk_dirty = 1; }
+
+static void wclr(u16 *s, int n) { int i; for (i = 0; i < n; i++) s[i] = 0; }
+
+/* ---------- line builder (UTF-16) ---------- */
+static void ln_clear(void) { wclr(g_line, 64); g_pos = 0; }
+static void ln_c(u16 c) { if (g_pos < 63) g_line[g_pos++] = c; }
+static void ln_s(const u16 *s) { while (*s && g_pos < 63) g_line[g_pos++] = *s++; }
+static void ln_name(const u16 *nm, int max) { int i; for (i = 0; i < max && nm[i]; i++) ln_c(nm[i]); }
+static void ln_n(unsigned int v, int w)
+{
+    char d[8];
+    int n = 0, i;
+    do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 8);
+    for (i = n; i < w; i++) ln_c('0');
+    while (n) ln_c((u16)d[--n]);
+}
+static void ln_temp(unsigned int t10)
+{
+    ln_n(t10 / 10, 1);
+    if (t10 % 10) { ln_c(','); ln_n(t10 % 10, 1); }
+    ln_s(S_DEGC);
+}
+static void ln_dur(unsigned long s)   /* "25 min 30 s" / "40 s" */
+{
+    if (s >= 60) { ln_n((unsigned int)(s / 60), 1); ln_s(S_MIN); if (s % 60) { ln_c(' '); ln_n((unsigned int)(s % 60), 1); ln_s(S_SEC); } }
+    else { ln_n((unsigned int)s, 1); ln_s(S_SEC); }
+}
+static void ln_out(int off, int w)
+{
+    int i;
+    for (i = (g_pos < w ? g_pos : w); i < 64; i++) g_line[i] = 0;
+    ui_wr(off, g_line, w);
+}
+static void lmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_LMSG, MSGW); }
+static void dmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_DMSG, DLW); }
+
+/* ---------- controller command registers ---------- */
+static int cs_state(u16 v)
+{
+    if (v == 0) return CS_NONE;
+    if (v == CMDV_START) return CS_SENT;
+    if (v >> 8) return CS_ERR;
+    if ((v & 0xFF) == 100) return CS_OK;
+    return CS_RUN;
+}
+static int cs_prog(u16 v) { return v & 0xFF; }
+static int cs_err(u16 v)  { return v >> 8; }
+static int cs_busy(u16 v) { int t = cs_state(v); return t == CS_SENT || t == CS_RUN; }
+static int err_pausable(int e) { return (e >= 11 && e <= 20) || (e >= 24 && e <= 28); }
+static void cmd_send(int preg, int pval, int creg)
+{
+    if (preg >= 0) { g_cw[preg] = pval; g_cv[preg] = (u16)pval; }
+    g_cw[creg] = CMDV_START; g_cv[creg] = CMDV_START;
+}
+static const u16 *const ERRTXT[E_MAX + 1] = {
+    S_NONE, S_X1, S_X2, S_X3, S_X4, S_X5, S_X6, S_X7, S_X8, S_X9, S_X10,
+    S_X11, S_X12, S_X13, S_X14, S_X15, S_X16, S_X17, S_X18, S_X19, S_X20,
+    S_X21, S_X22, S_X23, S_X24, S_X25, S_X26, S_X27, S_X28 };
+static void ln_cerr(int e)            /* "E7 <text>" */
+{
+    ln_s(S_X); ln_n(e, 1); ln_c(' ');
+    if (e >= 1 && e <= E_MAX) ln_s(ERRTXT[e]);
+}
+static void ln_cstat(u16 v)           /* status of a command register */
+{
+    int t = cs_state(v);
+    if (t == CS_NONE) ln_s(S_C_NONE);
+    else if (t == CS_SENT) ln_s(S_C_SENT);
+    else if (t == CS_OK) ln_s(S_C_OK);
+    else if (t == CS_ERR) ln_cerr(cs_err(v));
+    else { ln_s(S_C_RUN); if (cs_prog(v) <= 100) { ln_c(' '); ln_n(cs_prog(v), 1); ln_c('%'); } }
+}
+static void emsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_EMSG, MSGW); }
+
+/* Reagents. A protocol step stores the reagent ID (type). The same ID can be installed on
+   several positions. g_reag[pos] = ID installed on position pos+1 (4x40300..40306, 0 = none),
+   g_rn = names of positions (RW1000, 16 words each). */
+static int reag_pos(int id)          /* first position with this ID, -1 if not installed */
+{
+    int p;
+    if (id == 0) return -1;
+    for (p = 0; p < REAG_MAX; p++) if (g_reag[p] == id) return p;
+    return -1;
+}
+static int pos_named(int p) { u16 c = g_rn[p * NAMEW]; return c != 0 && c != ' '; }
+static void ln_reagname2(int id, int shrt)   /* " . name" / " . pos N" / " (not installed)" */
+{
+    int p = reag_pos(id);
+    if (p < 0) ln_s(shrt ? S_NOTINST_S : S_NOTINST);
+    else if (pos_named(p)) { ln_s(S_DOT); ln_name(g_rn + p * NAMEW, NAMEW); }
+    else { ln_s(S_DOT); ln_s(S_POS); ln_n(p + 1, 1); }
+}
+static void ln_reagname(int id) { ln_reagname2(id, 0); }
+static void ln_reag(int id) { ln_s(S_ID); ln_n(id, 1); ln_reagname(id); }
+static int reag_first(void)
+{
+    int p;
+    for (p = 0; p < REAG_MAX; p++) if (g_reag[p]) return g_reag[p];
+    return 1;
+}
+
+/* ---------- slot helpers ---------- */
+static void sl_name(u16 *s, const u16 *nm)
+{
+    int i;
+    for (i = 0; i < NAMEW; i++) s[S_NAME + i] = 0;
+    for (i = 0; i < NAMEW && nm[i]; i++) s[S_NAME + i] = nm[i];
+}
+static void sl_step(u16 *s, int type, int par, int t)
+{
+    int k = s[S_CNT];
+    if (k >= MAXST) return;
+    s[S_STEP + k * 4] = (u16)type;
+    s[S_STEP + k * 4 + 1] = (u16)par;
+    s[S_STEP + k * 4 + 2] = (u16)t;
+    s[S_STEP + k * 4 + 3] = 0;
+    s[S_CNT] = (u16)(k + 1);
+}
+static void sl_defname(u16 *s, int n)
+{
+    ln_clear(); ln_s(S_PROTO); ln_c(' '); ln_n(n + 1, 2);
+    sl_name(s, g_line);
+}
+static int find_free(void)
+{
+    int n, sel = ui_get(U_SEL);
+    if (sel >= BASEN && sel < NSLOT) {
+        rd_slot(sel, g_tmp);
+        if (!(g_tmp[S_FLG] & F_USED)) return sel;
+    }
+    for (n = BASEN; n < NSLOT; n++) {
+        rd_slot(n, g_tmp);
+        if (!(g_tmp[S_FLG] & F_USED)) return n;
+    }
+    return -1;
+}
+
+/* ---------- base protocols (slots 0..2) ---------- */
+static void install_base(void)
+{
+    int i;
+    wclr(g_slot, SLOTW);
+    g_slot[S_FLG] = F_USED | F_BASE;
+    sl_name(g_slot, S_B1);
+    sl_step(g_slot, T_WASH, 0, 120);
+    sl_step(g_slot, T_DRY, 500, 300);
+    wr_slot(0, g_slot);
+
+    wclr(g_slot, SLOTW);
+    g_slot[S_FLG] = F_USED | F_BASE;
+    sl_name(g_slot, S_B2);
+    for (i = 1; i <= REAG_MAX; i++) sl_step(g_slot, T_REAG, i, 10);
+    sl_step(g_slot, T_WASH, 0, 30);
+    sl_step(g_slot, T_DRY, 400, 60);
+    wr_slot(1, g_slot);
+
+    wclr(g_slot, SLOTW);
+    g_slot[S_FLG] = F_USED | F_BASE | F_PARAM;
+    sl_name(g_slot, S_B3);
+    sl_step(g_slot, T_REAG, 1, 60);
+    wr_slot(2, g_slot);
+}
+
+static void storage_init(void)
+{
+    int n;
+    if (g_stm[0] == MAGIC && g_stm[1] == 1) return;
+    wclr(g_slot, SLOTW);
+    for (n = 0; n < NSLOT; n++) wr_slot(n, g_slot);
+    install_base();
+    g_stm[0] = MAGIC; g_stm[1] = 1; g_stm_dirty = 1;
+}
+
+/* ---------- validation ---------- */
+static int validate(const u16 *s, int n)
+{
+    int k, cnt = s[S_CNT], t, p, tm;
+    g_err_slot = n; g_err_step = -1; g_err_txt = 0;
+    if (!(s[S_FLG] & F_USED)) return 1;
+    if (cnt == 0) { g_err_txt = S_E_EMPTY; return 0; }
+    if (cnt > MAXST) { g_err_txt = S_E_CNT; return 0; }
+    for (k = 0; k < cnt; k++) {
+        t = s[S_STEP + k * 4]; p = s[S_STEP + k * 4 + 1]; tm = s[S_STEP + k * 4 + 2];
+        g_err_step = k;
+        if (t > T_DRY) { g_err_txt = S_E_TYPE; return 0; }
+        if (t == T_REAG && p == 0) { g_err_txt = S_E_REAG; return 0; }
+        if (t == T_REAG && p > 255) { g_err_txt = S_E_REAG255; return 0; }
+        if (t == T_WASH && p != 0) { g_err_txt = S_E_WPAR; return 0; }
+        if (t == T_DRY && (p < TEMPC_MIN * 10 || p > TEMPC_MAX * 10)) { g_err_txt = S_E_TEMP; return 0; }
+        if (tm == 0) { g_err_txt = S_E_TIME; return 0; }
+    }
+    return 1;
+}
+static void ln_err(void)
+{
+    ln_clear(); ln_s(S_ERR); ln_s(S_P); ln_n(g_err_slot + 1, 2);
+    if (g_err_step >= 0) { ln_c(' '); ln_s(S_SH); ln_n(g_err_step + 1, 1); }
+    ln_c(':'); ln_c(' ');
+    if (g_err_txt) ln_s(g_err_txt);
+}
+
+/* ============================================================
+   LIST
+   ============================================================ */
+static void list_refresh(void)
+{
+    int top = ui_get(U_TOP), sel = ui_get(U_SEL), r, n;
+    if (top >= NSLOT) top = 0;
+    top -= top % LROWS;
+    ui_set(U_TOP, top);
+    for (r = 0; r < LROWS; r++) {
+        n = top + r;
+        ln_clear();
+        if (n < NSLOT) {
+            rd_slot(n, g_slot);
+            ln_c(n == sel ? '>' : ' ');
+            ln_n(n + 1, 2); ln_c(' '); ln_c(' ');
+            if (g_slot[S_FLG] & F_USED) {
+                ln_name(g_slot + S_NAME, NAMEW);
+                ln_s(S_SEP); ln_n(g_slot[S_CNT], 1); ln_s(S_STEPS);
+                if (g_slot[S_FLG] & F_BASE) ln_s(S_BASETAG);
+            } else {
+                ln_s(S_EMPTY);
+            }
+        }
+        ln_out(U_LROWS + r * ROWW, ROWW);
+    }
+}
+
+static int confirm(int cmd, int slot)
+{
+    if (ui_get(U_PEND) == cmd && ui_get(U_PENDS) == slot) {
+        ui_set(U_PEND, 0);
+        return 1;
+    }
+    ui_set(U_PEND, cmd);
+    ui_set(U_PENDS, slot);
+    return 0;
+}
+
+static int sel_used(void)
+{
+    int sel = ui_get(U_SEL);
+    if (sel >= NSLOT) { lmsg(S_M_NOSEL); return -1; }
+    rd_slot(sel, g_slot);
+    if (!(g_slot[S_FLG] & F_USED)) { lmsg(S_M_NOSEL); return -1; }
+    return sel;
+}
+
+static void ed_clear(void)
+{
+    ui_set(U_EDSLOT, NOSEL);
+    ui_set(U_EDMODE, M_NONE);
+    ui_set(U_DIRTY, 0);
+}
+
+static int dev_busy(void)
+{
+    if (cs_busy(g_cv[R_VC]) || cs_busy(g_cv[R_SV]) || cs_busy(g_cv[R_RS])) { dmsg(S_D_BUSY); return 1; }
+    return 0;
+}
+static void fill_dev(int n)
+{
+    int k;
+    rd_slot(n, g_slot);
+    wclr(g_tmp, SLOTW);
+    if (g_slot[S_FLG] & F_USED) {
+        g_tmp[0] = g_slot[S_CNT];
+        for (k = 0; k < MAXST * 4; k++) g_tmp[4 + k] = g_slot[S_STEP + k];
+    }
+    for (k = 0; k < DEVW; k++) g_dev[n * DEVW + k] = g_tmp[k];
+}
+static int do_todev(void)            /* all 40 protocols -> 4x50000..; 1 = written */
+{
+    int n, cnt = 0;
+    for (n = 0; n < NSLOT; n++) {
+        rd_slot(n, g_slot);
+        if (!validate(g_slot, n)) { ln_err(); ln_out(U_DMSG, DLW); return 0; }
+    }
+    for (n = 0; n < NSLOT; n++) { fill_dev(n); if (g_slot[S_FLG] & F_USED) cnt++; }
+    g_dev_write = 1;
+    return cnt;
+}
+static void do_fromdev(void)
+{
+    int n, k, c, cnt = 0;
+    for (n = 0; n < NSLOT; n++) {
+        for (k = 0; k < DEVW; k++) g_tmp[k] = g_dev[n * DEVW + k];
+        rd_slot(n, g_slot);
+        c = g_tmp[0];
+        if (c == 0 || c > MAXST) {
+            if ((g_slot[S_FLG] & F_USED) && !(g_slot[S_FLG] & F_BASE)) {
+                wclr(g_slot, SLOTW);
+                wr_slot(n, g_slot);
+            }
+            continue;
+        }
+        if (!(g_slot[S_FLG] & F_USED)) {
+            wclr(g_slot, SLOTW);
+            g_slot[S_FLG] = F_USED;
+            sl_defname(g_slot, n);
+        }
+        g_slot[S_CNT] = (u16)c;
+        for (k = 0; k < MAXST * 4; k++) g_slot[S_STEP + k] = g_tmp[4 + k];
+        wr_slot(n, g_slot);
+        cnt++;
+    }
+    ln_clear(); ln_s(S_M_FROMDEV); ln_n(cnt, 1); ln_out(U_DMSG, DLW);
+}
+
+static void dev_refresh(void)
+{
+    int sel = ui_get(U_SEL);
+    ln_clear();
+    if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
+        ln_s(S_D_SEL); ln_n(sel + 1, 2); ln_c(' '); ln_name(g_st + sel * SLOTW + S_NAME, NAMEW);
+    } else ln_s(S_D_NOSEL);
+    ln_out(U_DLINES, DLW);
+    ln_clear(); ln_s(S_D_VAL);
+    if (cs_state(g_cv[R_VC]) != CS_NONE) {
+        if (g_cv[R_VN] >= 1 && g_cv[R_VN] <= NSLOT) { ln_s(S_P); ln_n(g_cv[R_VN], 2); }
+        else ln_s(S_D_ALL);
+        ln_s(S_A_DASH);
+    }
+    ln_cstat(g_cv[R_VC]); ln_out(U_DLINES + DLW, DLW);
+    ln_clear(); ln_s(S_D_SAVE); ln_cstat(g_cv[R_SV]); ln_out(U_DLINES + 2 * DLW, DLW);
+    ln_clear(); ln_s(S_D_REST); ln_cstat(g_cv[R_RS]); ln_out(U_DLINES + 3 * DLW, DLW);
+}
+static void dev_logic(int cmd)
+{
+    int n, sel;
+    switch (cmd) {
+    case C_DEV_OPEN:
+        dmsg(S_D_HELLO);
+        break;
+    case C_TODEV:                         /* write all + PROTOCOL_SAVE */
+        if (dev_busy()) break;
+        n = do_todev();
+        if (!g_dev_write) break;
+        cmd_send(-1, 0, R_SV);
+        ln_clear(); ln_s(S_M_TODEV); ln_n(n, 1); ln_s(S_D_SAVING); ln_out(U_DMSG, DLW);
+        break;
+    case C_VAL_SEL:
+        sel = ui_get(U_SEL);
+        if (sel >= NSLOT || !(g_st[sel * SLOTW + S_FLG] & F_USED)) { dmsg(S_D_NOSEL2); break; }
+        if (dev_busy()) break;
+        rd_slot(sel, g_slot);
+        if (!validate(g_slot, sel)) { ln_err(); ln_out(U_DMSG, DLW); break; }
+        fill_dev(sel); g_dev_one = sel;
+        cmd_send(R_VN, sel + 1, R_VC);
+        dmsg(S_D_VSENT);
+        break;
+    case C_VAL_ALL:
+        if (dev_busy()) break;
+        do_todev();
+        if (!g_dev_write) break;
+        cmd_send(R_VN, 0, R_VC);
+        dmsg(S_D_VSENT);
+        break;
+    case C_RESTORE:
+        if (dev_busy()) { ui_set(U_PEND, 0); break; }
+        if (cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2])) { ui_set(U_PEND, 0); dmsg(S_D_RUNNING); break; }
+        if (!confirm(C_RESTORE, 0)) { dmsg(S_D_CONF_REST); break; }
+        cmd_send(-1, 0, R_RS);
+        dmsg(S_D_RSENT);
+        break;
+    case C_FROMDEV:
+        if (!confirm(C_FROMDEV, 0)) { dmsg(S_M_CONF_FROM); break; }
+        do_fromdev();
+        break;
+    }
+    dev_refresh();
+}
+
+
+/* ============================================================
+   EDITOR (step list)
+   ============================================================ */
+static void ln_type(int t)
+{
+    if (t == T_REAG) ln_s(S_T_REAG);
+    else if (t == T_WASH) ln_s(S_T_WASH);
+    else if (t == T_DRY) ln_s(S_T_DRY);
+    else ln_c('?');
+}
+
+static void ln_step(int t, int p)
+{
+    if (t == T_REAG) ln_reag(p);
+    else if (t == T_DRY) { ln_s(S_T_DRY); ln_c(' '); ln_temp(p); }
+    else ln_type(t);
+}
+
+static void ed_fix_cur(void)
+{
+    int cnt = g_buf[S_CNT], cur = ui_get(U_CUR);
+    if (cnt == 0) cur = 0;
+    else if (cur >= cnt) cur = cnt - 1;
+    ui_set(U_CUR, cur);
+}
+
+static void ed_show_cur(void)
+{
+    int cur = ui_get(U_CUR), top = ui_get(U_ETOP);
+    if (cur < top) top = cur;
+    if (cur >= top + EROWS) top = cur - EROWS + 1;
+    if (top < 0) top = 0;
+    ui_set(U_ETOP, top);
+}
+
+static void ed_refresh(void)
+{
+    int r, k, cnt = g_buf[S_CNT], cur, top, mode;
+    unsigned long total = 0;
+    ed_fix_cur();
+    cur = ui_get(U_CUR); top = ui_get(U_ETOP); mode = ui_get(U_EDMODE);
+    if (top >= MAXST) top = 0;
+    for (r = 0; r < EROWS; r++) {
+        k = top + r;
+        ln_clear();
+        if (mode != M_NONE && k < cnt) {
+            ln_c(k == cur ? '>' : ' ');
+            ln_n(k + 1, 2); ln_c(' '); ln_c(' ');
+            ln_n(g_buf[S_STEP + k * 4 + 2], 1); ln_s(S_SEC); ln_c(' '); ln_c(' ');
+            ln_step(g_buf[S_STEP + k * 4], g_buf[S_STEP + k * 4 + 1]);
+        } else if (mode == M_EDIT && k == cnt && cnt < MAXST) {
+            ln_c(' '); ln_n(k + 1, 2); ln_c(' '); ln_c(' '); ln_s(S_ADDROW);
+        }
+        ln_out(U_EROWS + r * ROWW, ROWW);
+    }
+    for (k = 0; k < cnt; k++) total += g_buf[S_STEP + k * 4 + 2];
+    ln_clear();
+    if (g_ui[U_EMSG]) { ui_rd(U_EMSG, g_line, MSGW); g_pos = MSGW; }
+    else if (mode != M_NONE) {
+        ln_s(S_STEPSN); ln_n(cnt, 1); ln_c('/'); ln_n(MAXST, 1);
+        ln_s(S_TOTAL); ln_dur(total);
+        if (ui_get(U_DIRTY)) ln_s(S_CHANGED);
+        if (mode == M_VIEW) ln_s(S_VIEWTAG);
+    }
+    ln_out(U_EINFO, MSGW);
+}
+
+/* name edited with the shared keyboard (LW9210) */
+static void ed_commit_name(void)
+{
+    int mode = ui_get(U_EDMODE), i, ch = 0;
+    if (mode == M_NONE) return;
+    if (mode == M_EDIT) {
+        for (i = 0; i < NAMEW; i++) if (g_rk[i] != g_buf[S_NAME + i]) ch = 1;
+        if (ch) { for (i = 0; i < NAMEW; i++) g_buf[S_NAME + i] = g_rk[i]; ui_set(U_DIRTY, 1); }
+    } else {
+        rk_set(g_buf + S_NAME);
+    }
+}
+
+static void ed_open(int slot, int mode, int dirty, const u16 *msg)
+{
+    ui_set(U_EDSLOT, slot);
+    ui_set(U_EDMODE, mode);
+    ui_set(U_DIRTY, dirty);
+    ui_set(U_CUR, 0);
+    ui_set(U_ETOP, 0);
+    ui_set(U_NEWST, 0);
+    g_rkidx_set = 1;
+    rk_set(g_buf + S_NAME);
+    emsg(msg);
+    ed_refresh();
+}
+
+static int ed_can(int need_edit, int msgoff)
+{
+    int mode = ui_get(U_EDMODE);
+    const u16 *m = 0;
+    if (mode == M_NONE) m = S_M_NOPROTO;
+    else if (mode == M_VIEW) m = S_M_VIEWONLY;
+    else if (need_edit && mode != M_EDIT) m = S_M_PARAMONLY;
+    if (!m) return 1;
+    ln_clear(); ln_s(m); ln_out(msgoff, MSGW);
+    return 0;
+}
+
+static void ed_save(void)
+{
+    int slot = ui_get(U_EDSLOT);
+    if (slot >= NSLOT || ui_get(U_EDMODE) == M_NONE || ui_get(U_EDMODE) == M_VIEW) return;
+    g_buf[S_FLG] |= F_USED;
+    wr_slot(slot, g_buf);
+    ui_set(U_DIRTY, 0);
+    if (!validate(g_buf, slot)) { ln_err(); ln_out(U_EMSG, MSGW); }
+    else emsg(S_M_SAVED);
+}
+
+static void swap_steps(int a, int b)
+{
+    int i; u16 x;
+    for (i = 0; i < 4; i++) {
+        x = g_buf[S_STEP + a * 4 + i];
+        g_buf[S_STEP + a * 4 + i] = g_buf[S_STEP + b * 4 + i];
+        g_buf[S_STEP + b * 4 + i] = x;
+    }
+}
+
+static void del_step(int cur)
+{
+    int i, cnt = g_buf[S_CNT];
+    if (cnt == 0) return;
+    for (i = cur; i < cnt - 1; i++) {
+        g_buf[S_STEP + i * 4] = g_buf[S_STEP + (i + 1) * 4];
+        g_buf[S_STEP + i * 4 + 1] = g_buf[S_STEP + (i + 1) * 4 + 1];
+        g_buf[S_STEP + i * 4 + 2] = g_buf[S_STEP + (i + 1) * 4 + 2];
+        g_buf[S_STEP + i * 4 + 3] = 0;
+    }
+    for (i = 0; i < 4; i++) g_buf[S_STEP + (cnt - 1) * 4 + i] = 0;
+    g_buf[S_CNT] = (u16)(cnt - 1);
+}
+
+static int add_step(int at)   /* inserts a default step at index 'at', returns index or -1 */
+{
+    int i, cnt = g_buf[S_CNT], p = reag_first();
+    if (cnt >= MAXST) return -1;
+    if (at > cnt) at = cnt;
+    if (at > 0 && g_buf[S_STEP + (at - 1) * 4] == T_REAG && g_buf[S_STEP + (at - 1) * 4 + 1])
+        p = g_buf[S_STEP + (at - 1) * 4 + 1];   /* same reagent as the previous step */
+    for (i = cnt; i > at; i--) {
+        g_buf[S_STEP + i * 4] = g_buf[S_STEP + (i - 1) * 4];
+        g_buf[S_STEP + i * 4 + 1] = g_buf[S_STEP + (i - 1) * 4 + 1];
+        g_buf[S_STEP + i * 4 + 2] = g_buf[S_STEP + (i - 1) * 4 + 2];
+        g_buf[S_STEP + i * 4 + 3] = 0;
+    }
+    g_buf[S_STEP + at * 4] = T_REAG;
+    g_buf[S_STEP + at * 4 + 1] = (u16)p;
+    g_buf[S_STEP + at * 4 + 2] = TIME_DEF;
+    g_buf[S_STEP + at * 4 + 3] = 0;
+    g_buf[S_CNT] = (u16)(cnt + 1);
+    return at;
+}
+
+static void leave_editor(void)
+{
+    int slot = ui_get(U_EDSLOT);
+    if (slot < NSLOT) {
+        ui_set(U_SEL, slot);
+        ui_set(U_TOP, slot - slot % LROWS);
+    }
+    ed_clear();
+    ui_set(U_PEND, 0);
+    list_refresh();
+}
+
+/* ============================================================
+   STEP window
+   ============================================================ */
+static void st_load(void)   /* current step -> edit fields */
+{
+    int cur = ui_get(U_CUR), t, p;
+    if (g_buf[S_CNT] == 0) {
+        ui_set(U_ETYPE, T_REAG); ui_set(U_EREAG, reag_first()); ui_set(U_ETIME, TIME_DEF); ui_set(U_ETEMPC, TEMPC_DEF);
+        return;
+    }
+    t = g_buf[S_STEP + cur * 4]; p = g_buf[S_STEP + cur * 4 + 1];
+    ui_set(U_ETYPE, t);
+    ui_set(U_ETIME, g_buf[S_STEP + cur * 4 + 2]);
+    if (t == T_REAG) ui_set(U_EREAG, p);
+    else if (ui_get(U_EREAG) == 0) ui_set(U_EREAG, reag_first());
+    if (t == T_DRY) ui_set(U_ETEMPC, p / 10);
+    else if (ui_get(U_ETEMPC) < TEMPC_MIN || ui_get(U_ETEMPC) > TEMPC_MAX) ui_set(U_ETEMPC, TEMPC_DEF);
+}
+
+/* edit fields -> current step */
+static void st_commit(void)
+{
+    int mode = ui_get(U_EDMODE), cur = ui_get(U_CUR), t, p, tm, tc;
+    if (mode == M_NONE || mode == M_VIEW || g_buf[S_CNT] == 0) return;
+    t = ui_get(U_ETYPE);
+    if (mode == M_PARAM) t = g_buf[S_STEP + cur * 4];
+    if (t > T_DRY) t = T_REAG;
+    tm = ui_get(U_ETIME); if (tm < 1) tm = 1;
+    if (t == T_REAG) { p = ui_get(U_EREAG); if (p < 1) p = reag_first(); }
+    else if (t == T_DRY) {
+        tc = ui_get(U_ETEMPC);
+        if (tc < TEMPC_MIN) tc = TEMPC_MIN;
+        if (tc > TEMPC_MAX) tc = TEMPC_MAX;
+        ui_set(U_ETEMPC, tc);
+        p = tc * 10;
+        if (g_buf[S_STEP + cur * 4] == T_DRY && g_buf[S_STEP + cur * 4 + 1] / 10 == tc) p = g_buf[S_STEP + cur * 4 + 1];
+    }
+    else p = 0;
+    if (g_buf[S_STEP + cur * 4] != t || g_buf[S_STEP + cur * 4 + 1] != p || g_buf[S_STEP + cur * 4 + 2] != tm) {
+        g_buf[S_STEP + cur * 4] = (u16)t;
+        g_buf[S_STEP + cur * 4 + 1] = (u16)p;
+        g_buf[S_STEP + cur * 4 + 2] = (u16)tm;
+        ui_set(U_DIRTY, 1);
+    }
+}
+
+static void st_refresh(const u16 *msg)
+{
+    int i, n, k0, t = ui_get(U_ETYPE), rg = ui_get(U_EREAG), cnt = g_buf[S_CNT], mode = ui_get(U_EDMODE);
+    /* header */
+    ln_clear();
+    if (msg && msg[0]) ln_s(msg);
+    else if (mode == M_NONE || cnt == 0) ln_s(S_M_NOSTEPS);
+    else {
+        ln_s(S_SH); ln_n(ui_get(U_CUR) + 1, 1); ln_s(S_OF); ln_n(cnt, 1);
+        if (mode == M_VIEW) ln_s(S_VIEWTAG);
+        else if (mode == M_PARAM) ln_s(S_PARAMTAG);
+    }
+    ln_out(U_SHDR, MSGW);
+    /* operations */
+    for (i = 0; i < 3; i++) {
+        ln_clear();
+        ln_s(t == i ? S_ON : S_OFF);
+        ln_type(i);
+        ln_out(U_SOP + i * OPW, OPW);
+    }
+    /* reagent choices: distinct IDs installed on positions 1..7 (+ the current ID if it is not installed) */
+    n = 0;
+    for (i = 0; i < REAG_MAX; i++) ui_set(U_RMAP + i, 0);
+    for (i = 0; i < REAG_MAX; i++) {
+        int id = g_reag[i], k, dup = 0;
+        if (!id) continue;
+        for (k = 0; k < n; k++) if (ui_get(U_RMAP + k) == id) dup = 1;
+        if (!dup) ui_set(U_RMAP + n++, id);
+    }
+    k0 = n;                              /* number of installed IDs */
+    if (t == T_REAG && rg && reag_pos(rg) < 0 && n < REAG_MAX) ui_set(U_RMAP + n++, rg);
+    for (i = 0; i < REAG_MAX; i++) {
+        int id = ui_get(U_RMAP + i);
+        ln_clear();
+        if (id) {
+            ln_s((t == T_REAG && rg == id) ? S_ON : S_OFF1);
+            ln_s(S_ID); ln_n(id, 1); ln_reagname2(id, 1);
+        } else if (k0 == 0 && i == n) ln_s(S_NOREAGPOS);
+        else if (k0 == 0 && i == n + 1) ln_s(S_TYPEID);
+        ln_out(U_SREAG + i * RGW, RGW);
+    }
+    /* dry temperature */
+    ln_clear();
+    ln_n(ui_get(U_ETEMPC), 1); ln_s(S_DEGC);
+    ln_out(U_STEMP, 12);
+}
+
+/* ============================================================
+   ANALYSIS
+   ============================================================ */
+static unsigned long proto_time(const u16 *sl)
+{
+    unsigned long t = 0;
+    int k;
+    for (k = 0; k < sl[S_CNT] && k < MAXST; k++) t += sl[S_STEP + k * 4 + 2];
+    return t;
+}
+
+static int an_sel(int r)
+{
+    int v = ui_get(U_ANSEL + r);
+    if (v < 1 || v > NSLOT) return NOSEL;
+    if (!(g_st[(v - 1) * SLOTW + S_FLG] & F_USED)) return NOSEL;
+    return v - 1;
+}
+static void an_setsel(int r, int slot) { ui_set(U_ANSEL + r, slot < NSLOT ? slot + 1 : 0); }
+
+static void an_line(int r, int line) { ln_out(U_APANEL + r * APSTEP + line * APW, APW); }
+
+static void an_rmsg(int r, const u16 *m) { ln_clear(); ln_s(m); an_line(r, 3); }
+
+static u16 an_v(int r) { return g_cv[r ? R_S2 : R_S1]; }
+static int an_busy(int r)              /* protocol in work: running, sent or paused */
+{
+    u16 v = an_v(r);
+    int t = cs_state(v);
+    return t == CS_SENT || t == CS_RUN || (t == CS_ERR && err_pausable(cs_err(v)));
+}
+static int an_paused(int r) { u16 v = an_v(r); return cs_state(v) == CS_ERR && err_pausable(cs_err(v)); }
+
+static void an_panel(int r)
+{
+    int sel = an_sel(r), t;
+    u16 v = an_v(r);
+    t = cs_state(v);
+    /* line 0: rack + state */
+    ln_clear(); ln_s(S_A_RACK); ln_n(r + 1, 1); ln_s(S_A_DASH);
+    if (!ui_get(U_AREAD)) ln_s(S_A_UNKNOWN);
+    else if (t == CS_NONE) ln_s(S_A_IDLE);
+    else if (t == CS_SENT) ln_s(S_A_SENT);
+    else if (t == CS_RUN) ln_s(S_A_RUN);
+    else if (t == CS_OK) ln_s(S_A_DONE);
+    else if (cs_err(v) == E_INTERRUPTED) ln_s(S_A_ABORTED);
+    else if (err_pausable(cs_err(v))) ln_s(S_A_PAUSE);
+    else ln_s(S_A_ERROR);
+    an_line(r, 0);
+    /* line 1: protocol */
+    ln_clear();
+    if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
+        ln_n(sel + 1, 2); ln_c(' '); ln_name(g_st + sel * SLOTW + S_NAME, NAMEW);
+    } else ln_s(S_A_NOPROTO);
+    an_line(r, 1);
+    /* line 2: progress or estimate */
+    ln_clear();
+    if (t == CS_RUN && cs_prog(v) <= 100) { ln_s(S_A_PROG); ln_n(cs_prog(v), 1); ln_c('%'); }
+    else if (t == CS_RUN) ln_s(S_A_RUNNING);
+    else if (an_paused(r)) ln_s(S_A_PAUSEHINT);
+    else if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
+        ln_s(S_STEPSN); ln_n(g_st[sel * SLOTW + S_CNT], 1); ln_s(S_A_ABOUT); ln_dur(proto_time(g_st + sel * SLOTW));
+    }
+    an_line(r, 2);
+}
+
+static void an_status_msg(int r)       /* line 3 on refresh: error / resume / cancel state */
+{
+    u16 v = an_v(r);
+    ln_clear();
+    if (g_cv[R_CR] == r + 1 && (cs_busy(g_cv[R_CC]) || (cs_state(g_cv[R_CC]) == CS_ERR && an_busy(r)))) {
+        if (cs_busy(g_cv[R_CC])) { ln_s(S_A_CANCEL); ln_s(S_A_RETURN); } else ln_cerr(cs_err(g_cv[R_CC]));
+    } else if (g_cv[R_RR] == r + 1 && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
+        ln_cerr(cs_err(g_cv[R_RC]));
+    } else if (cs_state(v) == CS_ERR && cs_err(v) != E_INTERRUPTED) {
+        ln_cerr(cs_err(v));
+    }
+    an_line(r, 3);
+}
+
+static void al_refresh(void)
+{
+    int n, cnt = 0, top, r, i, cur = ui_get(U_ALCUR);
+    for (n = 0; n < NSLOT; n++)
+        if (g_st[n * SLOTW + S_FLG] & F_USED) ui_set(U_ALMAP + cnt++, n);
+    ui_set(U_ALCNT, cnt);
+    top = ui_get(U_ALTOP);
+    if (top >= cnt) top = 0;
+    top -= top % ALROWS;
+    ui_set(U_ALTOP, top);
+    for (r = 0; r < ALROWS; r++) {
+        ln_clear();
+        i = top + r;
+        if (i < cnt) {
+            n = ui_get(U_ALMAP + i);
+            ln_c(n == cur ? '>' : ' ');
+            ln_n(n + 1, 2); ln_c(' '); ln_c(' ');
+            ln_name(g_st + n * SLOTW + S_NAME, NAMEW);
+            ln_s(S_SEP); ln_n(g_st[n * SLOTW + S_CNT], 1); ln_s(S_STEPS);
+            ln_s(S_SEP); ln_dur(proto_time(g_st + n * SLOTW));
+        }
+        ln_out(U_ALROWS + r * ROWW, ROWW);
+    }
+    ln_clear(); ln_s(S_A_RACK); ln_n(ui_get(U_ANR) + 1, 1); ln_s(S_A_CHOOSE);
+    ln_out(U_ALHDR, MSGW);
+}
+
+static int an_confirm(int cmd, int r)
+{
+    if (ui_get(U_APEND) == cmd && ui_get(U_APENDR) == r) { ui_set(U_APEND, 0); return 1; }
+    ui_set(U_APEND, cmd); ui_set(U_APENDR, r);
+    return 0;
+}
+
+static int rg_diff(int p);
+
+static void an_start(int r)
+{
+    int sel = an_sel(r), k, t, p, miss = 0, nmiss = 0, mids[3], j, dup;
+    u16 *sl;
+    if (sel >= NSLOT || !(g_st[sel * SLOTW + S_FLG] & F_USED)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_CHOOSE); return; }
+    if (an_busy(r)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_BUSY); return; }
+    sl = g_st + sel * SLOTW;
+    if (!validate(sl, sel)) {
+        ui_set(U_APEND, 0); ln_clear();
+        if (g_err_step >= 0) { ln_s(S_A_BADSTEP); ln_n(g_err_step + 1, 1); } else ln_s(S_A_BADPROTO);
+        an_line(r, 3); return;
+    }
+    /* warnings -> second press needed */
+    ln_clear();
+    for (k = 0; k < sl[S_CNT]; k++) {
+        t = sl[S_STEP + k * 4]; p = sl[S_STEP + k * 4 + 1];
+        if (t != T_REAG || reag_pos(p) >= 0) continue;
+        for (j = 0, dup = 0; j < nmiss && j < 3; j++) if (mids[j] == p) dup = 1;
+        if (dup) continue;
+        if (nmiss < 3) mids[nmiss] = p;
+        nmiss++; miss = 1;
+    }
+    if (nmiss > 3) ln_s(S_A_NOREAGS);
+    else if (nmiss) {
+        ln_s(S_A_NOREAG);
+        for (j = 0; j < nmiss; j++) { if (j) ln_c(','); ln_n(mids[j], 1); }
+    }
+    /* the reagent IDs are written to the controller only by "Set" on the reagent page */
+    for (k = 0; !miss && ui_get(U_RDOK) && k < sl[S_CNT]; k++) {
+        t = sl[S_STEP + k * 4]; p = sl[S_STEP + k * 4 + 1];
+        if (t == T_REAG && reag_pos(p) >= 0 && rg_diff(reag_pos(p))) { ln_s(S_A_NOSET); miss = 1; }
+    }
+    if (!miss && g_devslot_ok) {
+        for (k = 0; k < 4 + MAXST * 4; k++) {
+            u16 want = (k == 0) ? sl[S_CNT] : (k < 4 ? 0 : sl[S_STEP + k - 4]);
+            if (g_devslot[k] != want) { ln_s(S_A_DIFF); miss = 1; break; }
+        }
+    }
+    if (miss && !an_confirm(C_AN_START, r)) {
+        ln_s(S_A_AGAIN); an_line(r, 3); return;
+    }
+    ui_set(U_APEND, 0);
+    if (r) cmd_send(R_P2, sel + 1, R_S2); else cmd_send(R_P1, sel + 1, R_S1);
+    an_rmsg(r, S_A_M_STARTED);
+}
+
+static int an_running(int r) { return an_busy(r); }
+
+static void an_ask(int r)            /* text of the confirmation window */
+{
+    int sel = an_sel(r);
+    ln_clear();
+    if (an_running(r)) { ln_s(S_A_Q_ABORT); ln_n(r + 1, 1); ln_c('?'); }
+    else { ln_s(S_A_RACK); ln_n(r + 1, 1); ln_s(S_A_Q_NOTRUN); }
+    ln_out(U_APOP, MSGW);
+    ln_clear();
+    if (an_running(r) && sel < NSLOT) { ln_s(S_PROTO); ln_c(' '); ln_n(sel + 1, 2); ln_c(' '); ln_name(g_st + sel * SLOTW + S_NAME, NAMEW); }
+    ln_out(U_APOP + MSGW, MSGW);
+    ln_clear();
+    ln_s(an_running(r) ? S_A_Q_BACK2 : S_A_Q_NOTHING);
+    ln_out(U_APOP + 2 * MSGW, MSGW);
+}
+
+static void an_abort(int r)          /* confirmed in B_78 */
+{
+    if (!an_running(r)) { an_rmsg(r, S_A_M_NOTRUN); return; }
+    if (cs_busy(g_cv[R_CC])) { an_rmsg(r, S_A_M_CBUSY); return; }
+    cmd_send(R_CR, r + 1, R_CC);
+    an_rmsg(r, S_A_M_ABORTED);
+}
+
+static void an_resume(int r)
+{
+    if (!an_paused(r)) { an_rmsg(r, S_A_M_NOPAUSE); return; }
+    if (cs_busy(g_cv[R_RC])) { an_rmsg(r, S_A_M_CBUSY); return; }
+    cmd_send(R_RR, r + 1, R_RC);
+    an_rmsg(r, S_A_M_RESUMED);
+}
+
+static void an_logic(int cmd)
+{
+    int r = ui_get(U_ANR) ? 1 : 0, n;
+    if (cmd != C_AN_START) ui_set(U_APEND, 0);
+    switch (cmd) {
+    case C_AN_OPEN:
+        an_status_msg(0); an_status_msg(1);
+        break;
+    case C_AN_CHOOSE:
+        ui_set(U_ALCUR, an_sel(r));
+        n = ui_get(U_ALCUR);
+        ui_set(U_ALTOP, 0);
+        ln_clear(); ln_s(S_A_M_TAP); ln_out(U_AMSG, MSGW);
+        al_refresh();
+        if (n < NSLOT) {   /* show the page with the current choice */
+            int i;
+            for (i = 0; i < ui_get(U_ALCNT); i++) if (ui_get(U_ALMAP + i) == n) { ui_set(U_ALTOP, i - i % ALROWS); break; }
+            al_refresh();
+        }
+        return;
+    case C_AL_UP:
+        n = ui_get(U_ALTOP); ui_set(U_ALTOP, n >= ALROWS ? n - ALROWS : 0); al_refresh(); return;
+    case C_AL_DOWN:
+        n = ui_get(U_ALTOP); if (n + ALROWS < ui_get(U_ALCNT)) ui_set(U_ALTOP, n + ALROWS); al_refresh(); return;
+    case C_AL_ROW:
+        al_refresh();
+        n = ui_get(U_ALTOP) + ui_get(U_ALROW);
+        if (n < ui_get(U_ALCNT)) ui_set(U_ALCUR, ui_get(U_ALMAP + n));
+        al_refresh();
+        return;
+    case C_AL_OK:
+        if (an_busy(r)) an_rmsg(r, S_A_M_BUSY);
+        else if (ui_get(U_ALCUR) < NSLOT) { an_setsel(r, ui_get(U_ALCUR)); an_rmsg(r, S_A_M_READY); }
+        break;
+    case C_AL_CANCEL:
+        break;
+    case C_AN_START:
+        an_start(r);
+        break;
+    case C_AN_ABORT:
+        an_abort(r);
+        break;
+    case C_AN_ASK:
+        an_ask(r);
+        break;
+    case C_AN_RESUME:
+        an_resume(r);
+        break;
+    }
+    an_panel(0);
+    an_panel(1);
+}
+
+/* ---------- reagent page B_3: panel IDs (from the names) vs. the controller (4x40300..) ---------- */
+static int rg_diff(int p) { return ui_get(U_RDOK) && ui_get(U_RDEV + p) != g_reag[p]; }
+static int rg_changed(void)
+{
+    int p;
+    for (p = 0; p < REAG_MAX; p++) if (rg_diff(p)) return 1;
+    return 0;
+}
+static void rg_refresh(const u16 *msg)
+{
+    int p, o;
+    for (p = 0; p < REAG_MAX; p++) {
+        o = U_RLINE + p * 2 * RLW;
+        ui_set(U_RST + p, rg_diff(p) ? 1 : (g_reag[p] ? 0 : 2));
+        ln_clear();
+        if (pos_named(p)) { ln_n(p + 1, 1); ln_s(S_DOT); ln_name(g_rn + p * NAMEW, NAMEW); }
+        else { ln_s(S_T_REAG); ln_c(' '); ln_n(p + 1, 1); }
+        ln_out(o, RLW);
+        ln_clear();
+        if (g_reag[p]) { ln_s(S_ID); ln_n(g_reag[p], 1); } else ln_s(S_R_NONE);
+        if (!ui_get(U_RDOK)) ln_s(S_R_NODEV);
+        else if (rg_diff(p)) { ln_s(S_R_DEVID); ln_n(ui_get(U_RDEV + p), 1); }
+        else if (g_reag[p]) ln_s(S_R_INDEV);
+        ln_out(o + RLW, RLW);
+    }
+    ln_clear();
+    ln_s(msg ? msg : (rg_changed() ? S_R_DIFF : S_R_HELLO));
+    ln_out(U_RMSG, MSGW);
+}
+static void rg_write(void)            /* the write itself is done in MacroMain (pr_dev) */
+{
+    int p;
+    g_rg_write = 1;
+    for (p = 0; p < REAG_MAX; p++) ui_set(U_RDEV + p, g_reag[p]);
+    ui_set(U_RDOK, 1);
+}
+static void rg_logic(int cmd)
+{
+    int ch = rg_changed();
+    switch (cmd) {
+    case C_RG_SET:
+        rg_write();
+        rg_refresh(S_R_SET);
+        return;
+    case C_RG_ASK:
+        ln_clear(); ln_s(ch ? S_R_Q1 : S_R_Q3); ln_out(U_RQ, MSGW);
+        ln_clear(); ln_s(ch ? S_R_Q2 : S_R_Q4); ln_out(U_RQ + MSGW, MSGW);
+        return;
+    case C_RG_YES:
+        if (ch) rg_write();
+        rg_refresh(ch ? S_R_SET : 0);
+        return;
+    }
+    rg_refresh(0);                    /* C_RG_OPEN, C_RG_BACK */
+}
+
+/* ---------- service pages: edit buffer U_PV vs. controller values U_PO ---------- */
+static int ps_page(void) { return ui_get(U_PPAGE) ? 1 : 0; }
+static int ps_changed(void)
+{
+    int i, pg = ps_page();
+    if (!ui_get(U_PRD)) return 0;
+    for (i = 0; i < PAR_N[pg]; i++) if (ui_get(U_PV + i) != ui_get(U_PO + i)) return 1;
+    return 0;
+}
+static void ps_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_PMSG, MSGW); }
+static void ps_write(void)            /* the write itself is done in MacroMain (pr_dev) */
+{
+    int i;
+    g_ps_write = 1;
+    for (i = 0; i < PAR_MAX; i++) ui_set(U_PO + i, ui_get(U_PV + i));
+}
+static void ps_logic(int cmd)
+{
+    int ch = ps_changed();
+    switch (cmd) {
+    case C_PS_OPEN:                   /* the registers were read into U_PO / U_PV in MacroMain */
+        ps_msg(ui_get(U_PRD) ? S_P_HELLO : S_P_NOREAD);
+        return;
+    case C_PS_SAVE:
+        if (!ui_get(U_PRD)) { ps_msg(S_P_NOREAD); return; }
+        if (ch) { ps_write(); ps_msg(S_R_SET); } else ps_msg(S_R_Q3);
+        return;
+    case C_PS_ASK:
+        ln_clear(); ln_s(ch ? S_P_Q1 : S_R_Q3); ln_out(U_PQ, MSGW);
+        ln_clear(); ln_s(ch ? S_R_Q2 : S_P_Q4); ln_out(U_PQ + MSGW, MSGW);
+        return;
+    case C_PS_YES:
+        if (ch) ps_write();
+        return;
+    }
+}
+
+/* ---------- object window B_82: coordinates of a bath / block, manipulator steps ---------- */
+static int ob_obj(void) { int o = ui_get(U_OBJ); return o < NOBJ ? o : 0; }
+static int ob_isbath(void) { return ob_obj() < 17; }
+static int ob_changed(void)
+{
+    int i;
+    if (!ui_get(U_ORD)) return 0;
+    for (i = 0; i < (ob_isbath() ? 3 : 2); i++) if (ui_get(U_OX + i) != ui_get(U_OO + i)) return 1;
+    return 0;
+}
+static void ob_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_OMSG, MSGW); }
+static void ob_write(void)
+{
+    int i;
+    g_ob_write = 1;
+    for (i = 0; i < 3; i++) ui_set(U_OO + i, ui_get(U_OX + i));
+}
+static void ob_name(void)
+{
+    int o = ob_obj();
+    ln_clear();
+    if (o < 17) { ln_s(S_O_BATH); ln_n(o + 1, 1); }
+    else if (o < 19) { ln_s(S_A_RACK); ln_n(o - 16, 1); }
+    else ln_s(o == 19 ? S_O_DRY : S_O_WASH);
+    ln_out(U_ONAME, 20);
+}
+static void ob_move(int x, int y)     /* absolute move to x, y with the current Z (pr_dev: g_mpos read) */
+{
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    g_mv[0] = (u16)x; g_mv[1] = (u16)y; g_mv[2] = g_mpos[2];
+    g_mv_write = 1;
+    ob_msg(S_O_MOVE);
+}
+static void ob_logic(int cmd)
+{
+    int st = ui_get(U_OSTEP), ch = ob_changed();
+    if (st < 1 || st > 1000) { st = OSTEP_DEF; ui_set(U_OSTEP, st); }
+    switch (cmd) {
+    case C_OB_OPEN:                   /* the coordinates were read in MacroMain */
+        ob_name();
+        if (!ob_isbath()) { ui_set(U_OX + 2, 0); ui_set(U_OO + 2, 0); }
+        ob_msg(S_O_HELLO);
+        return;
+    case C_OB_SAVE:
+        if (ch) { ob_write(); ob_msg(S_R_SET); } else ob_msg(S_R_Q3);
+        return;
+    case C_OB_XM: ob_move((int)g_mpos[0] - st, g_mpos[1]); return;
+    case C_OB_XP: ob_move((int)g_mpos[0] + st, g_mpos[1]); return;
+    case C_OB_YP: ob_move(g_mpos[0], (int)g_mpos[1] + st); return;
+    case C_OB_YM: ob_move(g_mpos[0], (int)g_mpos[1] - st); return;
+    case C_OB_GOTO: ob_move(ui_get(U_OX), ui_get(U_OX + 1)); return;
+    case C_OB_TEACH:
+        ui_set(U_OX, g_mpos[0]); ui_set(U_OX + 1, g_mpos[1]);
+        ob_write(); ob_msg(S_O_TAUGHT);
+        return;
+    case C_OB_ASK:
+        ln_clear(); ln_s(ch ? S_O_Q1 : S_R_Q3); ln_out(U_OQ, MSGW);
+        ln_clear(); ln_s(ch ? S_R_Q2 : S_O_Q4); ln_out(U_OQ + MSGW, MSGW);
+        return;
+    case C_OB_YES:
+        if (ch) ob_write();
+        return;
+    }
+}
+
+/* Two macros are built from this source: pr_main (panel memory only, fast) and
+   pr_dev (also talks to the controller). DEVMACRO is defined by the generator. */
+static int is_devcmd(int c)
+{
+    return c == C_TODEV || c == C_FROMDEV || (c >= C_DEV_OPEN && c <= C_DEV_LAST) ||
+           c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
+           c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
+           c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
+           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK);
+}
+static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
+
+/* ============================================================ */
+static int pr_logic(void)
+{
+    int cmd = ui_get(U_CMD);
+    int sel, n, cur, cnt, i, t;
+    ui_set(U_CMD, 0);
+
+    if (cmd >= C_LIST_OPEN && cmd <= C_DEV_LAST) {
+        storage_init();
+        if (cmd != C_DELETE && cmd != C_BASE && cmd != C_FROMDEV && cmd != C_RESTORE) ui_set(U_PEND, 0);
+        if (ui_get(U_SEL) >= NSLOT) ui_set(U_SEL, NOSEL);
+        switch (cmd) {
+        case C_LIST_OPEN:
+            ed_clear();
+            lmsg(S_M_HELLO);
+            break;
+        case C_TODEV: case C_FROMDEV: case C_DEV_OPEN: case C_VAL_SEL: case C_VAL_ALL: case C_RESTORE:
+            dev_logic(cmd);
+            break;
+        case C_LIST_UP:
+            n = ui_get(U_TOP);
+            ui_set(U_TOP, n >= LROWS ? n - LROWS : 0);
+            lmsg(S_NONE);
+            break;
+        case C_LIST_DOWN:
+            n = ui_get(U_TOP);
+            if (n + LROWS < NSLOT) ui_set(U_TOP, n + LROWS);
+            lmsg(S_NONE);
+            break;
+        case C_LIST_SEL:
+            n = ui_get(U_TOP) + ui_get(U_ROW);
+            if (n < NSLOT) {
+                ui_set(U_SEL, n);
+                rd_slot(n, g_slot);
+                if (!(g_slot[S_FLG] & F_USED)) lmsg(S_M_SELEMPTY);
+                else if (g_slot[S_FLG] & F_PARAM) lmsg(S_M_SELPARAM);
+                else if (g_slot[S_FLG] & F_BASE) lmsg(S_M_SELBASE);
+                else lmsg(S_M_SELUSER);
+            }
+            break;
+        case C_CREATE:
+            n = find_free();
+            wclr(g_buf, SLOTW);
+            if (n < 0) { wr_buf(); ed_open(NOSEL, M_NONE, 0, S_M_FULL); break; }
+            g_buf[S_FLG] = F_USED;
+            sl_defname(g_buf, n);
+            sl_step(g_buf, T_REAG, reag_first(), TIME_DEF);
+            wr_buf();
+            ed_open(n, M_EDIT, 1, S_M_NEW);
+            break;
+        case C_EDIT:
+            sel = ui_get(U_SEL);
+            wclr(g_buf, SLOTW);
+            if (sel >= NSLOT) { wr_buf(); ed_open(NOSEL, M_NONE, 0, S_M_NOSEL); break; }
+            rd_slot(sel, g_buf);
+            if (!(g_buf[S_FLG] & F_USED)) { wclr(g_buf, SLOTW); wr_buf(); ed_open(NOSEL, M_NONE, 0, S_M_NOSEL); break; }
+            wr_buf();
+            if (g_buf[S_FLG] & F_PARAM) ed_open(sel, M_PARAM, 0, S_M_ED_PARAM);
+            else if (g_buf[S_FLG] & F_BASE) ed_open(sel, M_VIEW, 0, S_M_ED_VIEW);
+            else ed_open(sel, M_EDIT, 0, S_M_ED_EDIT);
+            break;
+        case C_COPY:
+            sel = sel_used();
+            if (sel < 0) break;
+            n = find_free();
+            if (n < 0) { lmsg(S_M_FULL); break; }
+            rd_slot(sel, g_slot);
+            g_slot[S_FLG] = F_USED;
+            ln_clear(); ln_s(S_COPYPFX); ln_name(g_slot + S_NAME, NAMEW);
+            sl_name(g_slot, g_line);
+            wr_slot(n, g_slot);
+            ui_set(U_SEL, n);
+            ui_set(U_TOP, n - n % LROWS);
+            ln_clear(); ln_s(S_M_COPIED); ln_n(n + 1, 2); ln_out(U_LMSG, MSGW);
+            break;
+        case C_DELETE:
+            sel = sel_used();
+            if (sel < 0) { ui_set(U_PEND, 0); break; }
+            if (g_slot[S_FLG] & F_BASE) { ui_set(U_PEND, 0); lmsg(S_M_NODELBASE); break; }
+            if (!confirm(C_DELETE, sel)) { lmsg(S_M_CONF_DEL); break; }
+            wclr(g_slot, SLOTW);
+            wr_slot(sel, g_slot);
+            lmsg(S_M_DELETED);
+            break;
+        case C_BASE:
+            if (!confirm(C_BASE, 0)) { lmsg(S_M_CONF_BASE); break; }
+            install_base();
+            lmsg(S_M_BASE_OK);
+            break;
+        }
+        list_refresh();
+        return 0;
+    }
+
+    if (cmd >= C_AN_OPEN && cmd <= C_AN_LAST) { storage_init(); an_logic(cmd); return 0; }
+    if (cmd >= C_RG_OPEN && cmd <= C_RG_LAST) { rg_logic(cmd); return 0; }
+    if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
+    if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
+
+    if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
+
+    rd_buf();
+    ed_fix_cur();
+    ed_commit_name();
+    emsg(S_NONE);
+    cnt = g_buf[S_CNT];
+    cur = ui_get(U_CUR);
+
+    switch (cmd) {
+    /* ---------------- editor window ---------------- */
+    case C_ED_ROW:                       /* tap on a row -> open step window */
+        n = ui_get(U_ETOP) + ui_get(U_EROW);
+        ui_set(U_NEWST, 0);
+        if (n < cnt) ui_set(U_CUR, n);
+        else if (ui_get(U_EDMODE) == M_EDIT && cnt < MAXST) {
+            n = add_step(cnt);
+            ui_set(U_CUR, n); ui_set(U_NEWST, 1); ui_set(U_DIRTY, 1);
+        }
+        ed_fix_cur(); ed_show_cur();
+        st_load();
+        st_refresh(0);
+        emsg(S_NONE);
+        break;
+    case C_ED_UP:
+        n = ui_get(U_ETOP);
+        ui_set(U_ETOP, n >= EROWS ? n - EROWS : 0);
+        emsg(S_NONE);
+        break;
+    case C_ED_DOWN:
+        n = ui_get(U_ETOP);
+        if (n + EROWS <= cnt) ui_set(U_ETOP, n + EROWS);
+        emsg(S_NONE);
+        break;
+    case C_ST_ADD:                       /* add after current -> step window */
+        ui_set(U_NEWST, 0);
+        if (!ed_can(1, U_EMSG)) { st_load(); st_refresh(ui_get(U_EDMODE) == M_VIEW ? S_M_VIEWONLY : S_M_PARAMONLY); break; }
+        n = add_step(cnt ? cur + 1 : 0);
+        if (n < 0) { st_load(); st_refresh(S_M_MAXST); emsg(S_M_MAXST); break; }
+        ui_set(U_CUR, n); ui_set(U_NEWST, 1); ui_set(U_DIRTY, 1);
+        ed_show_cur();
+        st_load();
+        st_refresh(S_M_NEWSTEP);
+        emsg(S_NONE);
+        break;
+    case C_SAVE:
+        if (!ed_can(0, U_EMSG)) break;
+        ed_save();
+        break;
+    case C_BACK_ASK:
+        ln_clear();
+        if (ui_get(U_DIRTY)) ln_s(S_Q_CHANGED); else ln_s(S_Q_EXIT);
+        ln_out(U_POP, MSGW);
+        break;
+    case C_SAVE_EXIT:
+        i = ui_get(U_DIRTY);
+        if (i) ed_save();
+        wr_buf();
+        leave_editor();
+        lmsg(i ? S_M_SAVED : S_NONE);
+        return 0;
+    case C_DISC_EXIT:
+        leave_editor();
+        lmsg(S_NONE);
+        return 0;
+    case C_NAME:
+        if (ui_get(U_EDMODE) != M_EDIT) emsg(S_M_NONAME); else emsg(S_M_NAMEHINT);
+        break;
+
+    /* ---------------- step window ---------------- */
+    case C_OP_SET:
+        if (!ed_can(1, U_SHDR)) { st_load(); st_refresh(ui_get(U_EDMODE) == M_VIEW ? S_M_VIEWONLY : S_M_PARAMONLY); break; }
+        t = ui_get(U_OPSEL);
+        if (t > T_DRY) t = T_REAG;
+        ui_set(U_ETYPE, t);
+        st_refresh(0);
+        break;
+    case C_REAG_SET:
+        if (!ed_can(0, U_SHDR)) { st_load(); st_refresh(S_M_VIEWONLY); break; }
+        n = ui_get(U_RSEL);
+        if (n < 1 || n > REAG_MAX) break;
+        n = ui_get(U_RMAP + n - 1);      /* cell -> reagent ID */
+        if (n == 0) break;
+        if (ui_get(U_EDMODE) == M_PARAM && g_buf[S_STEP + cur * 4] != T_REAG) { st_refresh(S_M_PARAMONLY); break; }
+        ui_set(U_ETYPE, T_REAG);
+        ui_set(U_EREAG, n);
+        st_refresh(0);
+        break;
+    case C_STEP_OK:
+        if (ui_get(U_EDMODE) == M_VIEW || ui_get(U_EDMODE) == M_NONE) { emsg(S_NONE); break; }
+        st_commit();
+        ui_set(U_NEWST, 0);
+        emsg(ui_get(U_DIRTY) ? S_M_STEPOK : S_NONE);
+        break;
+    case C_TEMP_DEC:
+    case C_TEMP_INC:
+        if (!ed_can(1, U_SHDR)) { st_load(); st_refresh(ui_get(U_EDMODE) == M_VIEW ? S_M_VIEWONLY : S_M_PARAMONLY); break; }
+        n = ui_get(U_ETEMPC) + (cmd == C_TEMP_INC ? TEMPC_STEP : -TEMPC_STEP);
+        if (n < TEMPC_MIN) n = TEMPC_MIN;
+        if (n > TEMPC_MAX) n = TEMPC_MAX;
+        ui_set(U_ETEMPC, n);
+        ui_set(U_ETYPE, T_DRY);       /* changing the temperature selects drying */
+        st_refresh(0);
+        break;
+    case C_STEP_CANCEL:
+        if (ui_get(U_NEWST) && cnt > 0) { del_step(cur); ed_fix_cur(); }
+        ui_set(U_NEWST, 0);
+        emsg(S_NONE);
+        break;
+    case C_ST_DEL:
+        if (!ed_can(1, U_EMSG)) break;
+        if (cnt == 0) break;
+        del_step(cur);
+        ui_set(U_NEWST, 0);
+        ui_set(U_DIRTY, 1);
+        ed_fix_cur(); ed_show_cur();
+        emsg(g_buf[S_CNT] ? S_M_STEPDEL : S_M_NOSTEPS);
+        break;
+    case C_ST_UP:
+    case C_ST_DOWN:
+        if (!ed_can(1, U_SHDR)) { st_refresh(ui_get(U_EDMODE) == M_VIEW ? S_M_VIEWONLY : S_M_PARAMONLY); break; }
+        st_commit();
+        if (cmd == C_ST_UP && cur > 0) { swap_steps(cur, cur - 1); ui_set(U_CUR, cur - 1); ui_set(U_DIRTY, 1); }
+        else if (cmd == C_ST_DOWN && cur + 1 < cnt) { swap_steps(cur, cur + 1); ui_set(U_CUR, cur + 1); ui_set(U_DIRTY, 1); }
+        ed_show_cur();
+        st_load();
+        st_refresh(0);
+        break;
+    }
+    ed_refresh();
+    wr_buf();
+    return 0;
+}
+
+/* ============================================================
+   MacroMain: all panel and device access (address tokens) must stay here
+   ============================================================ */
+int MacroMain()
+{
+    int i, n, cmd;
+    /* only the blocks with state are read; text areas are only written */
+    for (i = 0; i < UIW; i++) { g_ui[i] = 0; g_uid[i] = 0; }
+    for (n = 0; n < (int)(sizeof(UI_READ) / sizeof(UI_READ[0])); n++)
+        GetMem(g_ui + UI_READ[n] * UICH, @ui@, UI_READ[n] * UICH, UICH * 2);
+    for (n = 0; n < NSLOT; n++) { GetMem(g_st + n * SLOTW, @st@, n * SLOTW, SLOTW * 2); g_stdirty[n] = 0; }
+    GetMem(g_stm, @stm@, 0, 4);
+    GetMem(g_rn, @rn@, 0, REAG_MAX * 16 * 2);
+    GetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
+    g_stm_dirty = 0; g_rk_dirty = 0; g_rkidx_set = 0; g_dev_write = 0;
+
+    cmd = g_ui[U_CMD];
+    /* reagent ID is assigned automatically: ID = position number if the position has a name, else 0 */
+    for (n = 0; n < REAG_MAX; n++) g_reag[n] = pos_named(n) ? (u16)(n + 1) : 0;
+    for (i = 0, n = 0; n < REAG_MAX; n++) if (g_reag[n]) i++;
+    if (g_ui[U_NREAG] != i) ui_set(U_NREAG, i);
+    for (n = 0; n < NREG; n++) { g_cv[n] = g_ui[U_CVOK] ? g_ui[U_CVC + n] : 0; g_cw[n] = -1; }
+    g_dev_one = -1;
+    if (!cmd_allowed(cmd)) { g_ui[U_CMD] = 0; SetWord(@ui@, 0, 0); return 0; }
+/*DEV{*/
+    /* pr_dev only: read the controller */
+    if (cmd == C_FROMDEV && g_ui[U_PEND] == C_FROMDEV && g_ui[U_PENDS] == 0) {
+        for (n = 0; n < NSLOT; n++) GetMem(g_dev + n * DEVW, @dev@, n * SLOTW, DEVW * 2);
+    }
+    if (cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) {
+        g_cv[R_VN] = GetWord(@pv_n@, 0);  g_cv[R_VC] = GetWord(@pv_cmd@, 0);
+        g_cv[R_SV] = GetWord(@ps_cmd@, 0); g_cv[R_RS] = GetWord(@pr_cmd@, 0);
+    }
+    if (cmd == C_RESTORE || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+        g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
+    }
+    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+        g_cv[R_P1] = GetWord(@an1_proto@, 0); g_cv[R_P2] = GetWord(@an2_proto@, 0);
+        g_cv[R_RR] = GetWord(@rs_rack@, 0); g_cv[R_RC] = GetWord(@rs_cmd@, 0);
+        g_cv[R_CR] = GetWord(@cn_rack@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
+        g_ui[U_AREAD] = 1;
+        if (cmd == C_AN_OPEN) {
+            GetMem(g_bath, @bath@, 0, NBATH * 2);
+            for (i = 0, n = 0; n < NBATH; n++) if (g_bath[n]) i++;
+            ui_set(U_NBATH, i);
+        }
+        if (cmd == C_AN_START) {
+            n = g_ui[U_ANSEL + (g_ui[U_ANR] ? 1 : 0)];
+            if (n >= 1 && n <= NSLOT) { GetMem(g_devslot, @dev@, (n - 1) * SLOTW, DEVW * 2); g_devslot_ok = 1; }
+        }
+    }
+    if (cmd == C_RG_OPEN || cmd == C_AN_OPEN || cmd == C_AN_START) {
+        GetMem(g_ui + U_RDEV, @reag@, 0, REAG_MAX * 2);
+        g_ui[U_RDOK] = 1;
+        for (n = 0; n <= REAG_MAX; n++) g_uid[U_RDEV + n] = 1;
+    }
+    if (cmd == C_PS_OPEN) {           /* service page: read the registers in runs of consecutive addresses */
+        int pg = g_ui[U_PPAGE] ? 1 : 0, k;
+        for (i = 0; i < PAR_N[pg]; i = k) {
+            for (k = i + 1; k < PAR_N[pg] && PAR_OFF[pg][k] == PAR_OFF[pg][k - 1] + 1; k++) ;
+            GetMem(g_ui + U_PO + i, @par@, PAR_OFF[pg][i], (k - i) * 2);
+        }
+        for (i = 0; i < PAR_MAX; i++) { g_ui[U_PV + i] = g_ui[U_PO + i]; g_uid[U_PV + i] = 1; g_uid[U_PO + i] = 1; }
+        g_ui[U_PRD] = 1; g_uid[U_PRD] = 1;
+    }
+    if (cmd == C_OB_OPEN) {           /* object: X, Y (+ reagent ID of a bath) */
+        int o = g_ui[U_OBJ] < NOBJ ? g_ui[U_OBJ] : 0;
+        GetMem(g_ui + U_OO, @par@, ob_xreg(o), 4);
+        g_ui[U_OO + 2] = o < 17 ? (u16)GetWord(@par@, 200 + o) : 0;
+        for (i = 0; i < 3; i++) { g_ui[U_OX + i] = g_ui[U_OO + i]; g_uid[U_OX + i] = 1; g_uid[U_OO + i] = 1; }
+        g_ui[U_ORD] = 1; g_uid[U_ORD] = 1;
+    }
+    if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
+/*}DEV*/
+
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0;
+    pr_logic();
+
+    /* panel memory first (screen updates at once), the controller after it */
+    for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
+    g_ui[U_CVOK] = 1;
+    for (n = 0; n <= NREG; n++) g_uid[U_CVC + n] = 1;
+    g_uid[U_AREAD] = 1; g_uid[U_CMD] = 1; g_ui[U_CMD] = 0;
+    for (i = 0; i < UIW; ) {              /* write back only changed words, in runs of <= UICH */
+        if (!g_uid[i]) { i++; continue; }
+        n = i;
+        while (n < UIW && g_uid[n] && n - i < UICH) n++;
+        SetMem(g_ui + i, @ui@, i, (n - i) * 2);
+        i = n;
+    }
+    for (n = 0; n < NSLOT; n++) if (g_stdirty[n]) SetMem(g_st + n * SLOTW, @st@, n * SLOTW, SLOTW * 2);
+    if (g_stm_dirty) SetMem(g_stm, @stm@, 0, 4);
+    if (g_rk_dirty) SetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
+    if (g_rkidx_set) SetWord(@rkidx@, 0, RK_PROTO);
+/*DEV{*/
+    /* pr_dev only: write the controller */
+    if (g_rg_write) SetMem(g_reag, @reag@, 0, REAG_MAX * 2);     /* "Set" / "Yes" only */
+    if (g_ps_write) {                 /* service page "Save" / "Yes": write in runs */
+        int pg = g_ui[U_PPAGE] ? 1 : 0, k;
+        for (i = 0; i < PAR_N[pg]; i = k) {
+            for (k = i + 1; k < PAR_N[pg] && PAR_OFF[pg][k] == PAR_OFF[pg][k - 1] + 1; k++) ;
+            SetMem(g_ui + U_PV + i, @par@, PAR_OFF[pg][i], (k - i) * 2);
+        }
+    }
+    if (g_ob_write) {                 /* object: X, Y (+ reagent ID of a bath) */
+        int o = g_ui[U_OBJ] < NOBJ ? g_ui[U_OBJ] : 0;
+        SetMem(g_ui + U_OX, @par@, ob_xreg(o), 4);
+        if (o < 17) SetWord(@par@, 200 + o, g_ui[U_OX + 2]);
+    }
+    if (g_mv_write) {                 /* absolute move: coordinates, then the command register */
+        SetMem(g_mv, @mv@, 0, 6);
+        SetWord(@mv@, 3, CMDV_START);
+    }
+    if (g_dev_one >= 0) SetMem(g_dev + g_dev_one * DEVW, @dev@, g_dev_one * SLOTW, DEVW * 2);
+    else if (g_dev_write) {
+        for (n = 0; n < NSLOT; n++) SetMem(g_dev + n * DEVW, @dev@, n * SLOTW, DEVW * 2);
+    }
+    /* parameter registers first, then the command registers */
+    if (g_cw[R_VN] >= 0) SetWord(@pv_n@, 0, (u16)g_cw[R_VN]);
+    if (g_cw[R_VC] >= 0) SetWord(@pv_cmd@, 0, (u16)g_cw[R_VC]);
+    if (g_cw[R_SV] >= 0) SetWord(@ps_cmd@, 0, (u16)g_cw[R_SV]);
+    if (g_cw[R_RS] >= 0) SetWord(@pr_cmd@, 0, (u16)g_cw[R_RS]);
+    if (g_cw[R_P1] >= 0) SetWord(@an1_proto@, 0, (u16)g_cw[R_P1]);
+    if (g_cw[R_S1] >= 0) SetWord(@an1_cmd@, 0, (u16)g_cw[R_S1]);
+    if (g_cw[R_P2] >= 0) SetWord(@an2_proto@, 0, (u16)g_cw[R_P2]);
+    if (g_cw[R_S2] >= 0) SetWord(@an2_cmd@, 0, (u16)g_cw[R_S2]);
+    if (g_cw[R_RR] >= 0) SetWord(@rs_rack@, 0, (u16)g_cw[R_RR]);
+    if (g_cw[R_RC] >= 0) SetWord(@rs_cmd@, 0, (u16)g_cw[R_RC]);
+    if (g_cw[R_CR] >= 0) SetWord(@cn_rack@, 0, (u16)g_cw[R_CR]);
+    if (g_cw[R_CC] >= 0) SetWord(@cn_cmd@, 0, (u16)g_cw[R_CC]);
+/*}DEV*/
+    return 0;
+}
