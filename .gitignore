@@ -14,9 +14,7 @@
 /_claude_tools/test/ui_dump.bin
 __pycache__/
 *.pyc
-# not published (public repository): instrument documents and user accounts / passwords of the panel
-/_claude_tools/docs/
-/Протоколы - описание.pdf
+# not published: user accounts / passwords of the panel
 /HMI/System/UserPermissionConfigInfo.cfg
 /HMI/System/UserLevelConfigInfo.cfg
 /HMI/System/GlobalConfigInfo.cfg

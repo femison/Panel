@@ -20,7 +20,7 @@ python _claude_tools/install.py    # копирует в HMI/ (редактор 
 В репозиторий не входят: скомпилированная панель (`Bin/`), временные файлы редактора (`temp/`), бэкапы
 (`_backup_*`) и результаты сборки генератора (`_claude_tools/out/`).
 
-Не публикуются (публичный репозиторий): документы прибора (`_claude_tools/docs/`, PDF-описание), учётные записи
+Не публикуются: учётные записи
 пользователей панели (`HMI/System/UserPermissionConfigInfo.cfg`, `UserLevelConfigInfo.cfg`) и
 `HMI/System/GlobalConfigInfo.cfg` с паролями проекта. Для открытия проекта после клонирования скопируйте
 `HMI/System/GlobalConfigInfo.cfg.example` в `GlobalConfigInfo.cfg` и задайте пароли и пользователей в FStudio.
