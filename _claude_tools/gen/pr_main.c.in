@@ -161,13 +161,15 @@
 #define C_OB_LAST   109
 
 /* ---------- controller command registers (Modbus map 4x41021..41082) ----------
-   Start: the parameter register is written first, then CMDV_START to the command register.
-   Reading a command register (ASSUMPTION, change only cs_state/cs_prog/cs_err):
-     0       - no command
-     0xFFFF  - written by HMI, not taken yet
-     low byte  = progress 0..100 (127 = no percentage)
-     high byte = error code (ModbusCommandError), 0 = none
-     SUCCESS = progress 100 and no error                                       */
+   Format: "Modbus Command Protocol" (modbus_command_logic.pdf, 29.09.2026), decoded only in cs_*.
+   Start: arguments first, then 0x0000 (resets a finished SUCCESS/ERROR, ignored while executing) and 0xFFFF.
+   Reading:  bits 15..14 STATE  00 IDLE, 01 EXECUTING, 10 SUCCESS, 11 ERROR (finished)
+             bit  13     reserved
+             bits 12..6  PROGRESS 0..100, 127 = no percentage
+             bits  5..0  ERROR_CODE (ModbusCommandError), 0 = none
+     0xFFFF - written by HMI, not taken yet (would decode as ERROR 63)
+   PAUSE (ASSUMPTION, not in the PDF): PROTOCOL_START "pause does not finish the command" -> EXECUTING with
+   ERROR_CODE != 0 (the reason); RESUME continues it.                                                     */
 #define CMDV_START 0xFFFF
 #define R_VN  0    /* 4x41021 protocol number for check (0 = all)  */
 #define R_VC  1    /* 4x41022 PROTOCOL_VALIDATE                    */
@@ -350,16 +352,14 @@ static void dmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_DMSG, DLW); }
 /* ---------- controller command registers ---------- */
 static int cs_state(u16 v)
 {
-    if (v == 0) return CS_NONE;
+    static const unsigned char ST[4] = { CS_NONE, CS_RUN, CS_OK, CS_ERR };
     if (v == CMDV_START) return CS_SENT;
-    if (v >> 8) return CS_ERR;
-    if ((v & 0xFF) == 100) return CS_OK;
-    return CS_RUN;
+    return ST[(v >> 14) & 3];
 }
-static int cs_prog(u16 v) { return v & 0xFF; }
-static int cs_err(u16 v)  { return v >> 8; }
-static int cs_busy(u16 v) { int t = cs_state(v); return t == CS_SENT || t == CS_RUN; }
-static int err_pausable(int e) { return (e >= 11 && e <= 20) || (e >= 24 && e <= 28); }
+static int cs_prog(u16 v) { return (v >> 6) & 0x7F; }
+static int cs_err(u16 v)  { return v & 0x3F; }
+static int cs_busy(u16 v) { int t = cs_state(v); return t == CS_SENT || t == CS_RUN; }   /* incl. pause */
+static int cs_paused(u16 v) { return cs_state(v) == CS_RUN && cs_err(v) != 0; }
 static void cmd_send(int preg, int pval, int creg)
 {
     if (preg >= 0) { g_cw[preg] = pval; g_cv[preg] = (u16)pval; }
@@ -380,7 +380,7 @@ static void ln_cstat(u16 v)           /* status of a command register */
     if (t == CS_NONE) ln_s(S_C_NONE);
     else if (t == CS_SENT) ln_s(S_C_SENT);
     else if (t == CS_OK) ln_s(S_C_OK);
-    else if (t == CS_ERR) ln_cerr(cs_err(v));
+    else if (t == CS_ERR || cs_paused(v)) ln_cerr(cs_err(v));
     else { ln_s(S_C_RUN); if (cs_prog(v) <= 100) { ln_c(' '); ln_n(cs_prog(v), 1); ln_c('%'); } }
 }
 static void emsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_EMSG, MSGW); }
@@ -978,13 +978,8 @@ static void an_line(int r, int line) { ln_out(U_APANEL + r * APSTEP + line * APW
 static void an_rmsg(int r, const u16 *m) { ln_clear(); ln_s(m); an_line(r, 3); }
 
 static u16 an_v(int r) { return g_cv[r ? R_S2 : R_S1]; }
-static int an_busy(int r)              /* protocol in work: running, sent or paused */
-{
-    u16 v = an_v(r);
-    int t = cs_state(v);
-    return t == CS_SENT || t == CS_RUN || (t == CS_ERR && err_pausable(cs_err(v)));
-}
-static int an_paused(int r) { u16 v = an_v(r); return cs_state(v) == CS_ERR && err_pausable(cs_err(v)); }
+static int an_busy(int r) { return cs_busy(an_v(r)); }     /* protocol in work: sent, running or paused */
+static int an_paused(int r) { return cs_paused(an_v(r)); }
 
 static void an_panel(int r)
 {
@@ -996,10 +991,10 @@ static void an_panel(int r)
     if (!ui_get(U_AREAD)) ln_s(S_A_UNKNOWN);
     else if (t == CS_NONE) ln_s(S_A_IDLE);
     else if (t == CS_SENT) ln_s(S_A_SENT);
+    else if (an_paused(r)) ln_s(S_A_PAUSE);
     else if (t == CS_RUN) ln_s(S_A_RUN);
     else if (t == CS_OK) ln_s(S_A_DONE);
     else if (cs_err(v) == E_INTERRUPTED) ln_s(S_A_ABORTED);
-    else if (err_pausable(cs_err(v))) ln_s(S_A_PAUSE);
     else ln_s(S_A_ERROR);
     an_line(r, 0);
     /* line 1: protocol */
@@ -1010,9 +1005,9 @@ static void an_panel(int r)
     an_line(r, 1);
     /* line 2: progress or estimate */
     ln_clear();
-    if (t == CS_RUN && cs_prog(v) <= 100) { ln_s(S_A_PROG); ln_n(cs_prog(v), 1); ln_c('%'); }
+    if (an_paused(r)) ln_s(S_A_PAUSEHINT);
+    else if (t == CS_RUN && cs_prog(v) <= 100) { ln_s(S_A_PROG); ln_n(cs_prog(v), 1); ln_c('%'); }
     else if (t == CS_RUN) ln_s(S_A_RUNNING);
-    else if (an_paused(r)) ln_s(S_A_PAUSEHINT);
     else if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
         ln_s(S_STEPSN); ln_n(g_st[sel * SLOTW + S_CNT], 1); ln_s(S_A_ABOUT); ln_dur(proto_time(g_st + sel * SLOTW));
     }
@@ -1027,8 +1022,8 @@ static void an_status_msg(int r)       /* line 3 on refresh: error / resume / ca
         if (cs_busy(g_cv[R_CC])) { ln_s(S_A_CANCEL); ln_s(S_A_RETURN); } else ln_cerr(cs_err(g_cv[R_CC]));
     } else if (g_cv[R_RR] == r + 1 && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
         ln_cerr(cs_err(g_cv[R_RC]));
-    } else if (cs_state(v) == CS_ERR && cs_err(v) != E_INTERRUPTED) {
-        ln_cerr(cs_err(v));
+    } else if ((cs_state(v) == CS_ERR && cs_err(v) != E_INTERRUPTED) || an_paused(r)) {
+        ln_cerr(cs_err(v));                  /* error of a finished command / reason of the pause */
     }
     an_line(r, 3);
 }
@@ -1716,6 +1711,7 @@ int MacroMain()
     }
     if (g_mv_write) {                 /* absolute move: coordinates, then the command register */
         SetMem(g_mv, @mv@, 0, 6);
+        SetWord(@mv@, 3, 0);              /* reset a finished move first */
         SetWord(@mv@, 3, CMDV_START);
     }
     if (g_dev_one >= 0) SetMem(g_dev + g_dev_one * DEVW, @dev@, g_dev_one * SLOTW, DEVW * 2);
@@ -1724,16 +1720,23 @@ int MacroMain()
     }
     /* parameter registers first, then the command registers */
     if (g_cw[R_VN] >= 0) SetWord(@pv_n@, 0, (u16)g_cw[R_VN]);
+    if (g_cw[R_VC] == CMDV_START) SetWord(@pv_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_VC] >= 0) SetWord(@pv_cmd@, 0, (u16)g_cw[R_VC]);
+    if (g_cw[R_SV] == CMDV_START) SetWord(@ps_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_SV] >= 0) SetWord(@ps_cmd@, 0, (u16)g_cw[R_SV]);
+    if (g_cw[R_RS] == CMDV_START) SetWord(@pr_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_RS] >= 0) SetWord(@pr_cmd@, 0, (u16)g_cw[R_RS]);
     if (g_cw[R_P1] >= 0) SetWord(@an1_proto@, 0, (u16)g_cw[R_P1]);
+    if (g_cw[R_S1] == CMDV_START) SetWord(@an1_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_S1] >= 0) SetWord(@an1_cmd@, 0, (u16)g_cw[R_S1]);
     if (g_cw[R_P2] >= 0) SetWord(@an2_proto@, 0, (u16)g_cw[R_P2]);
+    if (g_cw[R_S2] == CMDV_START) SetWord(@an2_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_S2] >= 0) SetWord(@an2_cmd@, 0, (u16)g_cw[R_S2]);
     if (g_cw[R_RR] >= 0) SetWord(@rs_rack@, 0, (u16)g_cw[R_RR]);
+    if (g_cw[R_RC] == CMDV_START) SetWord(@rs_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_RC] >= 0) SetWord(@rs_cmd@, 0, (u16)g_cw[R_RC]);
     if (g_cw[R_CR] >= 0) SetWord(@cn_rack@, 0, (u16)g_cw[R_CR]);
+    if (g_cw[R_CC] == CMDV_START) SetWord(@cn_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_CC] >= 0) SetWord(@cn_cmd@, 0, (u16)g_cw[R_CC]);
 /*}DEV*/
     return 0;
