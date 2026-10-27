@@ -159,6 +159,12 @@
 #define C_OB_ASK    108   /* exit: text of the popup B_83 */
 #define C_OB_YES    109   /* B_83 "Yes": write if changed */
 #define C_OB_LAST   109
+#define C_AG_OPEN   110   /* "Algorithms": open / refresh (reads the command registers) */
+#define C_AG_VAL    111   /* PROTOCOL_VALIDATE(U_AGN) of the protocols in the controller RAM */
+#define C_AG_SAVE   112   /* PROTOCOL_SAVE */
+#define C_AG_REST   113   /* PROTOCOL_RESTORE (2nd press) */
+#define C_AG_MOVE   114   /* absolute move to U_AGXYZ */
+#define C_AG_LAST   114
 
 /* ---------- controller command registers (Modbus map 4x41021..41082) ----------
    Format: "Modbus Command Protocol" (modbus_command_logic.pdf, 29.09.2026), decoded only in cs_*.
@@ -246,6 +252,12 @@
 #define U_OQ     3030     /* 2 x 40: text of the popup B_83 (..3109) */
 #define NOBJ     21
 #define OSTEP_DEF 10
+/* service page "Algorithms" B_20: controller commands with known registers */
+#define U_AGN    3110     /* protocol number for PROTOCOL_VALIDATE (0 = all) */
+#define U_AGXYZ  3111     /* 3: X, Y, Z of the absolute move */
+#define U_AGMV   3114     /* last value read from the move command register 4x41004 */
+#define U_AGST   3120     /* 4 x 40: state lines (check, save, restore, move) */
+#define U_AGMSG  3280     /* 40: message (..3319) */
 
 typedef unsigned short u16;
 
@@ -261,12 +273,12 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 3110
+#define UIW 3320
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
-   45 controller reagent IDs, 56 service pages, 59 object window */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59 };
+   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1355,6 +1367,62 @@ static void ob_logic(int cmd)
     }
 }
 
+/* ---------- "Algorithms" B_20: known controller commands, state of each ---------- */
+static void ag_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_AGMSG, MSGW); }
+static void ag_refresh(void)
+{
+    ln_clear(); ln_s(S_D_VAL);
+    if (cs_state(g_cv[R_VC]) != CS_NONE) {
+        if (g_cv[R_VN] >= 1 && g_cv[R_VN] <= NSLOT) { ln_s(S_P); ln_n(g_cv[R_VN], 2); } else ln_s(S_D_ALL);
+        ln_s(S_A_DASH);
+    }
+    ln_cstat(g_cv[R_VC]); ln_out(U_AGST, MSGW);
+    ln_clear(); ln_s(S_D_SAVE); ln_cstat(g_cv[R_SV]); ln_out(U_AGST + MSGW, MSGW);
+    ln_clear(); ln_s(S_D_REST); ln_cstat(g_cv[R_RS]); ln_out(U_AGST + 2 * MSGW, MSGW);
+    ln_clear(); ln_s(S_G_MOVE); ln_cstat(ui_get(U_AGMV)); ln_out(U_AGST + 3 * MSGW, MSGW);
+}
+static int ag_busy(void)              /* one protocol command at a time (as on the page B_79) */
+{
+    if (cs_busy(g_cv[R_VC]) || cs_busy(g_cv[R_SV]) || cs_busy(g_cv[R_RS])) { ag_msg(S_D_BUSY); return 1; }
+    return 0;
+}
+static void ag_logic(int cmd)
+{
+    int n;
+    if (cmd != C_AG_REST) ui_set(U_PEND, 0);
+    switch (cmd) {
+    case C_AG_OPEN:
+        ag_msg(S_G_HELLO);
+        break;
+    case C_AG_VAL:
+        if (ag_busy()) break;
+        n = ui_get(U_AGN); if (n > NSLOT) { n = 0; ui_set(U_AGN, 0); }
+        cmd_send(R_VN, n, R_VC);
+        ag_msg(S_G_SENT);
+        break;
+    case C_AG_SAVE:
+        if (ag_busy()) break;
+        cmd_send(-1, 0, R_SV);
+        ag_msg(S_G_SENT);
+        break;
+    case C_AG_REST:
+        if (ag_busy()) { ui_set(U_PEND, 0); break; }
+        if (cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2])) { ui_set(U_PEND, 0); ag_msg(S_D_RUNNING); break; }
+        if (!confirm(C_AG_REST, 0)) { ag_msg(S_D_CONF_REST); break; }
+        cmd_send(-1, 0, R_RS);
+        ag_msg(S_G_SENT);
+        break;
+    case C_AG_MOVE:
+        if (cs_busy(ui_get(U_AGMV))) { ag_msg(S_A_M_CBUSY); break; }
+        for (n = 0; n < 3; n++) g_mv[n] = (u16)ui_get(U_AGXYZ + n);
+        g_mv_write = 1;
+        ui_set(U_AGMV, CMDV_START);
+        ag_msg(S_O_MOVE);
+        break;
+    }
+    ag_refresh();
+}
+
 /* Two macros are built from this source: pr_main (panel memory only, fast) and
    pr_dev (also talks to the controller). DEVMACRO is defined by the generator. */
 static int is_devcmd(int c)
@@ -1363,7 +1431,7 @@ static int is_devcmd(int c)
            c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
-           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK);
+           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST);
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 
@@ -1465,6 +1533,7 @@ static int pr_logic(void)
     if (cmd >= C_RG_OPEN && cmd <= C_RG_LAST) { rg_logic(cmd); return 0; }
     if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
     if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
+    if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
 
@@ -1629,11 +1698,11 @@ int MacroMain()
     if (cmd == C_FROMDEV && g_ui[U_PEND] == C_FROMDEV && g_ui[U_PENDS] == 0) {
         for (n = 0; n < NSLOT; n++) GetMem(g_dev + n * DEVW, @dev@, n * SLOTW, DEVW * 2);
     }
-    if (cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) {
+    if ((cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) || (cmd >= C_AG_OPEN && cmd <= C_AG_LAST)) {
         g_cv[R_VN] = GetWord(@pv_n@, 0);  g_cv[R_VC] = GetWord(@pv_cmd@, 0);
         g_cv[R_SV] = GetWord(@ps_cmd@, 0); g_cv[R_RS] = GetWord(@pr_cmd@, 0);
     }
-    if (cmd == C_RESTORE || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
     }
     if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
@@ -1673,6 +1742,7 @@ int MacroMain()
         g_ui[U_ORD] = 1; g_uid[U_ORD] = 1;
     }
     if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
+    if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
 /*}DEV*/
 
     g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0;

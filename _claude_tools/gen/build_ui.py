@@ -103,7 +103,7 @@ def a_window(wid, functype=None):
     return ('<SwitchActionBase i:type="WindowOperSwitchAction">%s<Function>Window</Function>'
             '<IsAutoPopupPasswordWindow>true</IsAutoPopupPasswordWindow><Window>%s</Window></SwitchActionBase>') % (ft, wid)
 
-DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109}   # must match is_devcmd() in pr_main.c.in
+DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114}   # must match is_devcmd() in pr_main.c.in
 
 def cmd(code, *extra_before):
     """actions: [extra words] + cmd word + macro (pr_dev for commands that talk to the controller)"""
@@ -783,6 +783,42 @@ def patch_global_config():
     os.makedirs(OUT + '/HMI/System', exist_ok=True)
     open(OUT + '/HMI/System/GlobalConfigInfo.cfg', 'w', encoding='utf-8', newline='').write(s)
 
+# ---------------------------------------------------------------- service "Алгоритмы": known controller commands
+# Commands with registers in the Modbus map; the rest of the command table (ТЗ стр. 11) is not known yet.
+WIN_ALGO = 'c4b65ba5-d42f-4ca4-9c04-fb0926f2c57f'     # B_20 Алгоритмы (Управление) (was empty, opened by B_13)
+WIN_CTRL = '5030937d-34ba-437d-8428-e7cd3c1c8beb'     # B_13 Управление(Сервис)
+U_AGN, U_AGXYZ, U_AGST, U_AGMSG = 3110, 3111, 3120, 3280   # pr_main.c.in algorithms page
+
+def build_algorithms():
+    w = Win()
+    static_text(w, 5, 0, 250, 28, 'Алгоритмы', 16, align='Left')
+    button(w, 258, 0, 104, 28, 'Обновить', cmd(110), 14)
+    button(w, 366, 0, 109, 28, 'Назад', [a_window(WIN_CTRL)], 14)
+    rows = [('Проверка, № (0 — все)', 111), ('Сохранить протоколы во Flash', 112),
+            ('Восстановить из Flash (2 нажатия)', 113), ('Перемещение, мм×0,1', 114)]
+    for i, (t, code) in enumerate(rows):
+        y = 31 + i * 50
+        static_text(w, 5, y, {0: 190, 3: 140}.get(i, 250), 26, t, 11, align='Left')
+        if i == 0:
+            numinput(w, 198, y, 60, 26, UI + U_AGN, 0, 40, 4, 14)          # 4x41021: 0 = all, 1..40
+        if i == 3:
+            for k in range(3):                                            # 4x41001..41003
+                numinput(w, 148 + k * 74, y, 70, 26, UI + U_AGXYZ + k, 0, 65535, 5, 14)
+        bx = 370 if i == 3 else 262
+        button(w, bx, y, 475 - bx, 26, 'Выполнить', cmd(code), 13)
+        field(w, 5, y + 27, 470, 20, UI + U_AGST + i * 40, 40, 12, plate=False)   # state of the command register
+    button(w, 5, 232, 150, 36, 'Стоп перемещения', [a_devbit(1001)], 13)          # 0x1001 := 1
+    field(w, 160, 236, 315, 30, UI + U_AGMSG, 40, 12, plate=False)
+    return window_xml(WIN_ALGO, 20, 'Алгоритмы (Управление)', w)
+
+def patch_control_menu():
+    """B_13: «Алгоритмы» reads the command registers (cmd 110) before opening B_20; idempotent"""
+    s = open(SRC + '/Frame/Basic/%s.wcfg' % WIN_CTRL, encoding='utf-8-sig').read()
+    old = [a for a in re.findall(r'<ActionList>.*?</ActionList>', s, re.S) if '<Window>%s</Window>' % WIN_ALGO in a]
+    assert len(old) == 1, 'B_13 button «Алгоритмы»'
+    s = s.replace(old[0], '<ActionList>%s</ActionList>' % ''.join(cmd(110) + [a_window(WIN_ALGO)]), 1)
+    open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, WIN_CTRL), 'w', encoding='utf-8', newline='').write(s)
+
 def build_reag_ask():
     w = Win()
     bg(w, 10, 8, 380, 56)
@@ -798,7 +834,8 @@ if __name__ == '__main__':
     for uid, fn in [(WIN_LIST, build_list), (WIN_ED, build_editor), (WIN_ASK, build_ask), (WIN_STEP, build_step), (WIN_ANALYSIS, build_analysis), (WIN_CHOOSE, build_chooser), (WIN_ABORT, build_abort), (WIN_DEV, build_dev),
                     (WIN_REAG, build_reagents), (WIN_RASK, build_reag_ask),
                     (WIN_SET, build_settings), (WIN_PAR, build_params), (WIN_PAR2, build_params2), (WIN_PASK, build_par_ask),
-                    (WIN_OBJ, build_object), (WIN_OASK, build_obj_ask), (WIN_USERS, build_users), (WIN_LOGIN, build_login)]:
+                    (WIN_OBJ, build_object), (WIN_OASK, build_obj_ask), (WIN_USERS, build_users), (WIN_LOGIN, build_login),
+                    (WIN_ALGO, build_algorithms)]:
         open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, uid), 'w', encoding='utf-8', newline='').write(fn())
     print('\n'.join(FIT_LOG))
     print('ok')
@@ -1029,3 +1066,4 @@ if __name__ == '__main__':
     patch_blocks()
     patch_user_windows()
     patch_global_config()
+    patch_control_menu()

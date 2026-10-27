@@ -14,7 +14,7 @@ static void pw(unsigned short *p,int w){int i;for(i=0;i<w&&p[i];i++){unsigned c=
 #define OK(p)      (0x8000|((p)<<6))
 #define ERR(e,p)   (0xC000|((p)<<6)|(e))
 #define PAUSE(e,p) (0x4000|((p)<<6)|(e))   /* assumption: executing + reason */
-static FILE*DF; static void cmd(int c){MEM[0][0]=c;MacroMain();fwrite(MEM[0],2,3110,DF);}
+static FILE*DF; static void cmd(int c){MEM[0][0]=c;MacroMain();fwrite(MEM[0],2,3320,DF);}
 static void dev(const char*t){int i;printf("=== DEV %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(1960+i*48),48);}printf("  msg: ");pw(U(2160),48);
  printf("  regs: VN=%u VC=%04X SV=%04X RS=%04X\n",R(0),R(1),R(2),R(3));}
 static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for(l=0;l<4;l++){printf("  r%d.%d ",r+1,l);pw(U(1220+r*120+l*30),30);}

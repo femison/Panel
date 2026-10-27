@@ -21,6 +21,7 @@ static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for
  printf("  regs: P1=%u S1=%04X P2=%u S2=%04X RR=%u RC=%04X CR=%u CC=%04X\n",R(4),R(5),R(6),R(7),R(8),R(9),R(10),R(11));}
 static void rg(const char*t){int i;printf("=== RG %s\n",t);for(i=0;i<7;i++){printf("  [%u] ",MEM[0][2260+i]);pw(U(2270+i*56),28);printf("      ");pw(U(2270+i*56+28),28);}
  printf("  msg: ");pw(U(2670),40);}
+static void ag(const char*t){int i;printf("=== AG %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(3120+i*40),40);}printf("  msg: ");pw(U(3280),40);}
 static void ps(const char*t){int i;printf("=== PS %s\n  vals:",t);for(i=0;i<16;i++)printf(" %u",MEM[0][2800+i]);printf("\n  msg: ");pw(U(2840),40);}
 static void ob(const char*t){printf("=== OB %s\n  name: ",t);pw(U(2970),20);printf("  edit X=%u Y=%u ID=%u  dev X=%u Y=%u ID=%u step=%u\n  msg: ",MEM[0][2961],MEM[0][2962],MEM[0][2963],MEM[0][2964],MEM[0][2965],MEM[0][2966],MEM[0][2968]);pw(U(2990),40);}
 static void setname(int pos,const char*s){int i=0;unsigned short *d=&MEM[3][pos*16];
@@ -76,5 +77,12 @@ int main(){
  MEM[0][2961+2]=7; cmd(108); printf("  ask: "); pw(U(3030),40); cmd(109); printf("  yes: ID 4x40205=%u\n",MEM[22][205]);
  MEM[0][2960]=18; cmd(100); ob("rack 2 open"); MEM[0][2961]=4321; cmd(101); printf("  save: 4x40032=%u 4x40033=%u 4x40217=%u\n",MEM[22][32],MEM[22][33],MEM[22][217]);
  cmd(106); printf("  goto: mv %u %u %u\n",MEM[19][0],MEM[19][1],MEM[19][2]);
+ /* algorithms page: command registers R(0..3), move 4x41001.. = bank 19 (+3 = command) */
+ R(1)=OK(127); R(2)=EXEC(60); R(3)=0; MEM[19][3]=ERR(18,127); cmd(110); ag("open");
+ MEM[0][3110]=7; cmd(111); ag("validate P07 while save runs -> busy");
+ R(2)=OK(100); cmd(111); ag("validate P07"); printf("  41021=%u 41022=%04X\n",R(0),R(1));
+ R(1)=OK(127); R(5)=0; R(7)=0; cmd(113); ag("restore 1st press"); cmd(113); ag("restore 2nd press"); printf("  41040=%04X\n",R(3));
+ MEM[0][3111]=1200; MEM[0][3112]=300; MEM[0][3113]=50; cmd(114); ag("move"); printf("  mv %u %u %u cmd=%04X\n",MEM[19][0],MEM[19][1],MEM[19][2],MEM[19][3]);
+ MEM[19][3]=EXEC(40); cmd(114); ag("move while moving -> busy");
  MEM[0][2832]=0; cmd(90); ps("settings open"); MEM[0][2800+9]=650; cmd(93); printf("  yes: 4x40090=%u 4x40100=%u\n",MEM[22][90],MEM[22][100]);
  return 0;}
