@@ -170,7 +170,11 @@ def chardisp(win, X, Y, w, h, addr, nchar, size=14, align='Left', reg=RID_LW, bg
 
 T_NUM_LOCAL = tpl('t_numin_local.xml')   # FStudio-made UInt16 input on LW (window "Параметры (Сервис)")
 
-def numinput(win, X, Y, w, h, addr, lo, hi, digits=5, size=16):
+def with_decimals(x, dec):
+    """dec digits after the point: the register keeps the integer (mm x 10), the field shows/accepts 123.4 (as 3x30101)"""
+    return subst(x, '<IntegerValue>', ['<DecimalValue>%d</DecimalValue><IntegerValue>' % dec] * 2) if dec else x
+
+def numinput(win, X, Y, w, h, addr, lo, hi, digits=5, size=16, dec=0):
     x = T_NUM_LOCAL
     x = set_pos(x, X, Y, w, h)
     x = x.replace('<Constant i:type="a:unsignedShort" xmlns:a="http://www.w3.org/2001/XMLSchema">9999</Constant>',
@@ -182,7 +186,7 @@ def numinput(win, X, Y, w, h, addr, lo, hi, digits=5, size=16):
     x = font_size(x, size)
     assert x.count('<MainAddress>%d</MainAddress>' % addr) == 1 and x.count('>%d</Constant>' % hi) == 2
     assert '<DataType>UInt16</DataType>' in x
-    win.add(x, 'numchar')
+    win.add(with_decimals(x, dec), 'numchar')
 
 # ---------------------------------------------------------------- windows
 def window_xml(uid, wid, name, win, width=480, height=272, popup=False, bg='White'):
@@ -545,11 +549,12 @@ def a_bit(addr, on):
             '<RecipePath/><UnionKey/><AddressLength>1</AddressLength><Version>5</Version><OccupiedWord>1</OccupiedWord></Address>'
             '%s<PulseWidth>2</PulseWidth></SwitchActionBase>') % (LOCAL, addr, '' if on else '<FuncType>Off</FuncType>')
 
-def numinput_lb(win, X, Y, w, h, addr, size=12):
+def numinput_lb(win, X, Y, w, h, addr, size=12, dec=0):
     x = set_pos(T_NUM_LB, X, Y, w, h)
     x = subst(x, '<Constant i:type="a:unsignedShort" xmlns:a="http://www.w3.org/2001/XMLSchema">9999</Constant>',
               ['<Constant i:type="a:unsignedShort" xmlns:a="http://www.w3.org/2001/XMLSchema">65535</Constant>'] * 2)
-    x = subst(x, '<IntegerValue>4</IntegerValue>', ['<IntegerValue>5</IntegerValue>'] * 2)
+    x = subst(x, '<IntegerValue>4</IntegerValue>', ['<IntegerValue>%d</IntegerValue>' % (4 if dec else 5)] * 2)
+    x = with_decimals(x, dec)
     x = subst(x, '<MainAddress>200</MainAddress><RegisterId>65791</RegisterId>', ['<MainAddress>%d</MainAddress><RegisterId>65791</RegisterId>' % addr])
     assert '<MainAddress>%d</MainAddress><RegisterId>254</RegisterId>' % LB_EDIT in x
     win.add(font_size(x, size), 'numchar')
@@ -560,8 +565,9 @@ def service_page(uid, wid, name, title, rows, first, nav):
     static_text(w, 5, 0, 330, 26, title, 16, align='Left')
     for i, (label, reg) in enumerate(rows):
         y = 28 + i * 16
-        static_text(w, 5, y, 325, 16, label, 11, align='Left')
-        numinput_lb(w, 332, y, 143, 16, UI + U_PV + first + i)
+        dec = 1 if 'мм×0,1' in label else 0
+        static_text(w, 5, y, 325, 16, label.replace('мм×0,1', 'мм'), 11, align='Left')
+        numinput_lb(w, 332, y, 143, 16, UI + U_PV + first + i, dec=dec)
     field(w, 5, 222, 470, 19, UI + U_PMSG, 40, 12, plate=False)
     button(w, 5, 243, 112, 28, 'Изменить', [a_bit(LB_EDIT, True)], 14)
     button(w, 121, 243, 112, 28, 'Сохранить', cmd(91) + [a_bit(LB_EDIT, False)], 14)
@@ -636,18 +642,18 @@ def build_object():
     w = Win()
     field(w, 5, 1, 300, 28, UI + U_ONAME, 20, 16, plate=False)
     button(w, 365, 0, 110, 28, 'Выход', cmd(108) + [a_window(WIN_OASK, 'Popup')], 14)
-    rows = [('Объект X / Y, мм×0,1', 31), ('ID реагента (ванночка)', 60), ('Манипулятор X / Y / Z', 89), ('Шаг, мм×0,1', 118)]
+    rows = [('Объект X / Y, мм', 31), ('ID реагента (ванночка)', 60), ('Манипулятор, мм', 89), ('Шаг, мм', 118)]
     for t, y in rows:
         static_text(w, 5, y, 145, 26, t, 11, align='Left')
-    numinput(w, 152, 31, 75, 26, UI + U_OX, 0, 65535, 5, 14)
-    numinput(w, 231, 31, 75, 26, UI + U_OX + 1, 0, 65535, 5, 14)
+    numinput(w, 152, 31, 75, 26, UI + U_OX, 0, 65535, 4, 14, dec=1)        # mm x 0.1 in the register, shown in mm
+    numinput(w, 231, 31, 75, 26, UI + U_OX + 1, 0, 65535, 4, 14, dec=1)
     button(w, 310, 31, 80, 26, 'Сохранить', cmd(101), 12)
     button(w, 394, 31, 81, 26, 'Перейти', cmd(106), 12)
     numinput(w, 152, 60, 75, 26, UI + U_OX + 2, 0, 255, 5, 14)
     for i in range(3):                                    # 3x30110..30112 current X, Y, Z (polled by the window)
         bg(w, 152 + i * 79, 89, 75, 26, fill='#FFF2F5FA')
-        numdisp(w, 152 + i * 79, 89, 75, 26, 30110 + i, RID_3X, digits=5, size=14)
-    numinput(w, 152, 118, 75, 26, UI + U_OSTEP, 1, 1000, 5, 14)
+        numdisp(w, 152 + i * 79, 89, 75, 26, 30110 + i, RID_3X, digits=4, dec=1, size=14)
+    numinput(w, 152, 118, 75, 26, UI + U_OSTEP, 1, 1000, 4, 14, dec=1)
     button(w, 310, 118, 165, 26, 'Стоп', [a_devbit(1001)], 14)    # 0x1001: 1 = stop the movement
     button(w, 190, 148, 72, 42, 'Y +', cmd(104), 15)
     button(w, 112, 194, 72, 42, 'X −', cmd(102), 15)
@@ -833,7 +839,7 @@ def build_algorithms():
     button(w, 258, 0, 104, 28, 'Обновить', cmd(110), 14)
     button(w, 366, 0, 109, 28, 'Назад', [a_window(WIN_CTRL)], 14)
     rows = [('Проверка, № (0 — все)', 111), ('Сохранить протоколы во Flash', 112),
-            ('Восстановить из Flash (2 нажатия)', 113), ('Перемещение, мм×0,1', 114)]
+            ('Восстановить из Flash (2 нажатия)', 113), ('Перемещение, мм', 114)]
     for i, (t, code) in enumerate(rows):
         y = 31 + i * 50
         static_text(w, 5, y, {0: 190, 3: 140}.get(i, 250), 26, t, 11, align='Left')
@@ -841,7 +847,7 @@ def build_algorithms():
             numinput(w, 198, y, 60, 26, UI + U_AGN, 0, 40, 4, 14)          # 4x41021: 0 = all, 1..40
         if i == 3:
             for k in range(3):                                            # 4x41001..41003
-                numinput(w, 148 + k * 74, y, 70, 26, UI + U_AGXYZ + k, 0, 65535, 5, 14)
+                numinput(w, 148 + k * 74, y, 70, 26, UI + U_AGXYZ + k, 0, 65535, 4, 14, dec=1)
         bx = 370 if i == 3 else 262
         button(w, bx, y, 475 - bx, 26, 'Выполнить', cmd(code), 13)
         field(w, 5, y + 27, 470, 20, UI + U_AGST + i * 40, 40, 12, plate=False)   # state of the command register
