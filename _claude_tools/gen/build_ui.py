@@ -698,14 +698,20 @@ T_USERLIST = tpl('t_userlist.xml')                     # UserRightsBrowserInfo o
 USERLIST_TITLES = {'Serial No.': '№', 'User Name': 'Пользователь', 'User Privilege': 'Права',
                    'Automatic Log-out Time': 'Автовыход, мин'}
 # texts of the system user windows -> Russian (whole text of an element)
-USER_TEXTS = {'Add user privilege': 'Новый пользователь', 'Delete user privilege': 'Удалить пользователя',
-              'Change password': 'Сменить пароль', 'Setup privilege': 'Права', 'User:': 'Имя:', 'User': 'Имя',
+USER_TEXTS = {'Add user privilege': 'Новый', 'Delete user privilege': 'Удаление',
+              'Change password': 'Смена пароля', 'Setup privilege': 'Права', 'User:': 'Имя:', 'User': 'Имя',
               'Password:': 'Пароль:', 'New password:': 'Новый пароль:', 'confirmation:': 'Повтор:',
-              'Confirmation:': 'Повтор:', 'Logout time:': 'Автовыход, мин:',
-              '(Logout time:   0 means never logout!)': '(0 — без автоматического выхода)',
-              'Pwd Exp:': 'Срок пароля:', 'Pwd Exp': 'Срок пароля', 'Enable': 'Вкл', 'Disable': 'Выкл',
+              'Confirmation:': 'Повтор:', 'Logout time:': 'Выход, мин:',
+              '(Logout time:   0 means never logout!)': '(0 — не выходить; пароль — цифры)',
+              'Pwd Exp:': 'Срок:', 'Pwd Exp': 'Срок', 'Enable': 'Вкл', 'Disable': 'Выкл',
               'Cancel': 'Отмена', 'Next': 'Далее', 'Change Password Validity': 'Срок действия пароля',
               'No Password Expiration': 'Бессрочный', 'Enable Password Expiration': 'С ограничением срока'}
+# earlier translations that did not fit the system windows (they are in the project now) -> shorter ones
+USER_TEXTS.update({'Новый пользователь': 'Новый', 'Удалить пользователя': 'Удаление', 'Сменить пароль': 'Смена пароля',
+                   'Автовыход, мин:': 'Выход, мин:', '(0 — без автоматического выхода)': '(0 — не выходить; пароль — цифры)',
+                   'Срок пароля:': 'Срок:', 'Срок пароля': 'Срок'})
+PWD_REGS = (416, 426, 430)        # SRW: password, new password, confirmation - digits only (FStudio), up to 8
+KB_DIGITS = 'f72a47a0-3dad-4983-ba94-73f4b6515e81'   # K_1 decimal keyboard
 USER_WINDOWS = [WIN_U_ADD, WIN_U_DEL, WIN_U_PWD, WIN_U_EXP, '1e5e91ac-a6d0-4931-88ed-19f83a5e59e2']   # + Setup privilege
 
 def build_users():
@@ -729,6 +735,17 @@ def patch_user_windows():
         s = open(f, encoding='utf-8-sig').read()
         s = re.sub(r'<(Text|LabelContent)>([^<]+)</\1>',
                    lambda m: '<%s>%s</%s>' % (m.group(1), esc(USER_TEXTS.get(html.unescape(m.group(2)), html.unescape(m.group(2)))), m.group(1)), s)
+        # password fields: digit keyboard (letters make "Operation failed, code 9") and masked input
+        def pwd_field(m):
+            e = m.group(0)
+            a = re.search(r'<ReadAddress>.*?<MainAddress>(\d+)</MainAddress><RegisterId>65792</RegisterId>', e, re.S)
+            if not a or int(a.group(1)) not in PWD_REGS:
+                return e
+            e = re.sub(r'<(CharKeyBoardId|NumberKeyBoardId)>[^<]*<', lambda k: '<%s>%s<' % (k.group(1), KB_DIGITS), e)
+            if '<IsPassWord>' not in e:
+                e = re.sub(r'(<NormalData><IntegerValue>\d+</IntegerValue>)', r'\1<IsPassWord>true</IsPassWord>', e, count=1)
+            return e
+        s = re.sub(r'<GraphicsBase i:type="NumericCharInfo">.*?</GraphicsBase>', pwd_field, s, flags=re.S)
         open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, wid), 'w', encoding='utf-8', newline='').write(s)
 
 # ---------------------------------------------------------------- login window (FStudio user permission)
