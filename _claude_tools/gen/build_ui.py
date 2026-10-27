@@ -773,6 +773,21 @@ def only_with_permission(x, perm):
             '</ConditionControl></Settings>') % perm
     return subst(x, '<Settings><ConditionControl/></Settings>', [cond])
 
+def only_when_logged_in(x):
+    """display condition: the current user name SRW434 is not empty (any logged-in user, whatever permissions).
+    The form is copied from the FStudio system window 2a95a05f (word logic, NotEqual 0)."""
+    cond = ('<Settings><ConditionControl><EffectiveCondition><IsLogicControl>true</IsLogicControl><LogicControlCondition>'
+            '<LogicConditionItems><LogicConditionItem><LogicCondition>Word</LogicCondition><WordLogic><Address>'
+            '<AddressLabelId>00000000-0000-0000-0000-000000000000</AddressLabelId><AddressType>Word</AddressType>'
+            '<CharInputAddressLength/><DataType>Int16</DataType><Raw><AddressWidth>Word</AddressWidth><DeviceId>%s</DeviceId>'
+            '<MainAddress>434</MainAddress><RegisterId>%d</RegisterId><NewSubAddressIndexType>Constant</NewSubAddressIndexType>'
+            '<Version>4</Version><Length>1</Length></Raw><RecipeAddress/><RecipePath/><UnionKey/><AddressLength>1</AddressLength>'
+            '<Version>5</Version><OccupiedWord>1</OccupiedWord></Address><WordCondition><ComparatorA>NotEqual</ComparatorA>'
+            '<ComparatorB>Equal</ComparatorB><VariableA><Constant i:type="a:short" xmlns:a="http://www.w3.org/2001/XMLSchema">0'
+            '</Constant></VariableA></WordCondition></WordLogic></LogicConditionItem></LogicConditionItems></LogicControlCondition>'
+            '</EffectiveCondition><EffectiveType>Condition</EffectiveType></ConditionControl></Settings>') % (LOCAL, RID_SRW)
+    return subst(x, '<Settings><ConditionControl/></Settings>', [cond])
+
 def build_login():
     w = Win()
     static_text(w, 5, 0, 300, 30, 'Вход в систему', 18, align='Left')
@@ -786,7 +801,7 @@ def build_login():
     chardisp(w, 92, 238, 200, 28, 434, 30, 13, reg=RID_SRW, fill=False, bytes1=True)   # SRW434 current user name (15 words)
     n = len(w.items)
     button(w, 300, 230, 175, 40, 'В главное меню', [a_window(WIN_MAIN)], 15)
-    w.items[n] = only_with_permission(w.items[n], PERM_ENTER)                    # shown only after a successful login
+    w.items[n] = only_when_logged_in(w.items[n])                                  # shown only after a successful login
     return window_xml(WIN_LOGIN, 84, 'Вход', w)
 
 def patch_global_config():

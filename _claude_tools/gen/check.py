@@ -14,6 +14,7 @@ def tags(x):
     x=re.sub(r'<Text>[^<]*</Text>','<Text/>',x)
     x=re.sub(r'<Comment>[^<]*</Comment>','<Comment/>',x)                     # gen:status mark of build_ui
     x=x.replace('<Encoding><IsUnicode>true</IsUnicode></Encoding>','<Encoding/>')   # chardisp bytes1 (system strings)
+    x=re.sub(r'<Settings><ConditionControl><EffectiveCondition><IsLogicControl>true</IsLogicControl><LogicControlCondition>.*?</ConditionControl></Settings>','<Settings><ConditionControl/></Settings>',x)   # display condition (login)
     x=re.sub(r'<Settings><ConditionControl><EffectiveCondition><IsUserPermission>true</IsUserPermission><UserPermissionCondition><PermissionId>\d+</PermissionId></UserPermissionCondition></EffectiveCondition><EffectiveType>Condition</EffectiveType></ConditionControl></Settings>','<Settings><ConditionControl/></Settings>',x)   # display only with a user permission
     x=re.sub(r'<Radius>(<Radius>\d+</Radius><UseRadius>\w+</UseRadius>)?</Radius>|<Radius/>','<Radius/>',x)
     return re.findall(r'<(/?[A-Za-z]+)(?=[\s/>])',x)
