@@ -816,6 +816,8 @@ def patch_global_config():
     s = open(f, encoding='utf-8-sig').read()
     s, n = re.subn(r'<InitWindow>[^<]*</InitWindow>', '<InitWindow>%s</InitWindow>' % WIN_LOGIN, s)
     assert n == 1
+    s, n = re.subn(r'<BuzzerIsEnabled>\w+</BuzzerIsEnabled>', '<BuzzerIsEnabled>false</BuzzerIsEnabled>', s)   # no beep on touch
+    assert n == 1
     os.makedirs(OUT + '/HMI/System', exist_ok=True)
     open(OUT + '/HMI/System/GlobalConfigInfo.cfg', 'w', encoding='utf-8', newline='').write(s)
 
