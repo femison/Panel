@@ -406,6 +406,10 @@ STATUS_ROW2 = [('Штатив 1', 10020, RID_1X, L_OFF, L_OK),       # 1x10020 �
                ('Штатив 2', 10021, RID_1X, L_OFF, L_OK),       # 1x10021
                ('Сушилка', 41, RID_0X, L_OK, L_BUSY),          # 0x41 сушильный блок занят
                ('Промывка', 42, RID_0X, L_OK, L_BUSY)]         # 0x42 узел промывки занят
+# Coils marked "not implemented on the MCU" in the Modbus map: reading them fails and, merged into one request with
+# the neighbours, breaks the whole window ("Communication error"). Their elements are hidden until the firmware has them.
+COILS_NOT_IN_FIRMWARE = {41, 42, 100, 101, 102, 103, 104, 115, 116, 121, 122}
+STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
 NBATH = 17
 U_NREAG, U_NBATH = 2233, 2234      # counters written by the macro (pr_main.c.in U_NREAG / U_NBATH)
 
@@ -851,6 +855,33 @@ def patch_control_menu():
     s = s.replace(old[0], '<ActionList>%s</ActionList>' % ''.join(cmd(110) + [a_window(WIN_ALGO)]), 1)
     open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, WIN_CTRL), 'w', encoding='utf-8', newline='').write(s)
 
+# ---------------------------------------------------------------- service "Управление → Устройства" + device link
+WIN_DEVICES = 'd80f1f3c-e180-4d5d-b147-d0c40c8dd92c'   # B_17 Управление(Устройства) (FStudio-made)
+WIN_DEVICES2 = 'be49d2dc-aeeb-4f79-90b0-b38641041980'  # B_63 page 2: coils 100..104, none in the firmware yet
+
+def patch_devices():
+    """B_17: drop the toggles of COILS_NOT_IN_FIRMWARE and the link to page 2 when all its coils are such; idempotent"""
+    s = open(SRC + '/Frame/Basic/%s.wcfg' % WIN_DEVICES, encoding='utf-8-sig').read()
+    keep, dropped = [], []
+    for e in elements(s):
+        m = re.search(r'<ReadBitAddress>.*?<MainAddress>(\d+)</MainAddress>', e, re.S) if 'SwitchChangeInfo' in e[:60] else None
+        if m and DEV in e and int(m.group(1)) in COILS_NOT_IN_FIRMWARE:
+            dropped.append(int(m.group(1))); continue
+        if '<Window>%s</Window>' % WIN_DEVICES2 in e and {100, 101, 102, 103, 104} <= COILS_NOT_IN_FIRMWARE:
+            dropped.append('page 2'); continue
+        keep.append(e)
+    a, b = s.index('<Graphicses>') + 12, s.rindex('</Graphicses>')
+    open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, WIN_DEVICES), 'w', encoding='utf-8', newline='').write(s[:a] + ''.join(keep) + s[b:])
+    print('Устройства: hidden', dropped)
+
+def patch_connect():
+    """ONI K800 link: no merging of bit reads across address gaps (0x105..0x122 read as one request hit 0x117..0x119)"""
+    s = open(SRC + '/System/ConnectInfo.cfg', encoding='utf-8-sig').read()
+    s, n = re.subn(r'<BitsBrokeInterval>\d+</BitsBrokeInterval>((?:(?!<BitsBrokeInterval>).)*?<DeviceId>%s</DeviceId>)' % DEV,
+                   r'<BitsBrokeInterval>0</BitsBrokeInterval>\1', s, count=1, flags=re.S)
+    assert n == 1, 'ONI K800 link settings'
+    open(OUT + '/HMI/System/ConnectInfo.cfg', 'w', encoding='utf-8', newline='').write(s)
+
 def build_reag_ask():
     w = Win()
     bg(w, 10, 8, 380, 56)
@@ -1099,3 +1130,5 @@ if __name__ == '__main__':
     patch_user_windows()
     patch_global_config()
     patch_control_menu()
+    patch_devices()
+    patch_connect()

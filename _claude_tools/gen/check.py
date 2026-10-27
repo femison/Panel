@@ -48,7 +48,7 @@ for f in sorted(glob.glob(OUT+'/Frame/Basic/*.wcfg')):
     parts=[p[:p.rfind('</GraphicsBase>')+15] for p in re.split(r'(?=<GraphicsBase i:type=)',s[s.find('<Graphicses>')+12:s.rfind('</Graphicses>')]) if p]
     cnt=collections.Counter(); probs=[]
     # FStudio-made windows that are only patched (actions / addresses / texts): no template diff
-    orig=any(u in f for u in ('4a0ef609','d88cedee','b731d32a','5030937d','9c4fe661','83e44586','8484df36','234aad10','1e5e91ac'))   # B_4 «Ванночки», B_8 «Сервисный режим»: FStudio elements as they were (only actions/addresses patched)
+    orig=any(u in f for u in ('4a0ef609','d88cedee','b731d32a','5030937d','d80f1f3c','9c4fe661','83e44586','8484df36','234aad10','1e5e91ac'))   # B_4 «Ванночки», B_8 «Сервисный режим»: FStudio elements as they were (only actions/addresses patched)
     for p in parts:
         if orig: cnt[kind(p)]+=1; continue
         k=kind(p); cnt[k]+=1
