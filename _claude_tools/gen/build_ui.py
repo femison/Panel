@@ -333,16 +333,17 @@ def subst(x, old, new_list):
     assert len(parts) == len(new_list) + 1, (old, len(parts) - 1, len(new_list))
     return parts[0] + ''.join(n + p for n, p in zip(new_list, parts[1:]))
 
-def lamp(win, X, Y, w, h, addr, reg, text, st0, st1, size=10):
-    """bit indicator: state 0 = bit 0, state 1 = bit 1; st = (fill, text colour)"""
+def lamp(win, X, Y, w, h, addr, reg, text, st0, st1, size=10, dev=DEV):
+    """bit indicator: state 0 = bit 0, state 1 = bit 1; st = (fill, text colour); text = one text or (text0, text1)"""
     x = set_pos(T_LAMP, X, Y, w, h)
     x = graph(x, GR_RECT)
-    x = dev_addr(x, (10033, RID_1X), (addr, reg))
+    x = dev_addr(x, (10033, RID_1X), (addr, reg, dev))
     x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>%s</BackgroundFillColor>' % st0[0]])
     x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>%s</BackgroundFillColor>' % st1[0]])
     x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>%s</FontColor>' % c for c in (st0[1], st1[1])])
-    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc(text)] * 2 if text else ['<Text/>'] * 2)
-    x = font_size(x, fit(text, size, w, pad=4) if text else size)
+    texts = text if isinstance(text, tuple) else (text, text)
+    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc(t) if t else '<Text/>' for t in texts])
+    x = font_size(x, min(fit(t, size, w, pad=4) for t in texts) if texts[0] else size)
     win.add(x, 'switch')
 
 def bath_cell(win, X, Y, w, h, n, size=11):
@@ -400,14 +401,14 @@ def spread(items, x0=5, width=470, gap_max=10):
 L_OK, L_BAD = ('#FFDDF2DD', '#FF006E00'), ('#FFFFDADA', '#FFC00000')
 L_OFF, L_BUSY = ('#FFE8E8E8', '#FF707070'), ('#FFFFEEBB', '#FF8A5200')
 # status bar: (text, address, register, state for bit 0, state for bit 1) - Modbus map (docs/Карта Modbus.xlsx)
-STATUS_ROW1 = [('Перегрев', 10060, RID_1X, L_OK, L_BAD),       # 1x10060 перегрев сушильной камеры
-               ('Затопление', 10030, RID_1X, L_OK, L_BAD),     # 1x10030 протечка в прибор
+STATUS_ROW1 = [('Затопление', 10030, RID_1X, L_OK, L_BAD),     # 1x10030 протечка в прибор
                ('Вентиляция', 10034, RID_1X, L_BAD, L_OK),     # 1x10034 поток воздуха на выходе
                ('Вода', 10031, RID_1X, L_BAD, L_OK),           # 1x10031 прессостат подачи воды
                ('220 В', 10035, RID_1X, L_BAD, L_OK),          # 1x10035 наличие 220 В
-               ('Крышка', 10033, RID_1X, L_BAD, L_OK)]         # 1x10033 датчик закрытия крышки (1 = закрыта)
+               (('Крышка открыта', 'Крышка закрыта'), 10033, RID_1X, L_BAD, L_OK)]   # 1x10033 датчик закрытия крышки (1 = закрыта), ПМИ 6.13
 STATUS_ROW2 = [('Штатив 1', 10020, RID_1X, L_OFF, L_OK),       # 1x10020 штатив 1 на месте установки
                ('Штатив 2', 10021, RID_1X, L_OFF, L_OK),       # 1x10021
+               ('Перегрев', 10060, RID_1X, L_OK, L_BAD),       # 1x10060 перегрев сушильной камеры
                ('Сушилка', 41, RID_0X, L_OK, L_BUSY),          # 0x41 сушильный блок занят
                ('Промывка', 42, RID_0X, L_OK, L_BUSY)]         # 0x42 узел промывки занят
 # Coils marked "not implemented on the MCU" in the Modbus map: reading them fails and, merged into one request with
@@ -415,10 +416,12 @@ STATUS_ROW2 = [('Штатив 1', 10020, RID_1X, L_OFF, L_OK),       # 1x10020 �
 COILS_NOT_IN_FIRMWARE = {41, 42, 100, 101, 102, 103, 104, 115, 116, 121, 122}
 STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
 NBATH = 17
+RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
 U_NREAG, U_NBATH = 2233, 2234      # counters written by the macro (pr_main.c.in U_NREAG / U_NBATH)
 
 def status_bar(w, y1, y2, h=23):
-    lamps = lambda row: [(int(text_w(t, 10)) + 6, lambda x, ww, a=a, r=r, t=t, s0=s0, s1=s1: lamp(w, x, Y, ww, h, a, r, t, s0, s1))
+    tw = lambda t: int(max(text_w(s, 10) for s in (t if isinstance(t, tuple) else (t,))))
+    lamps = lambda row: [(tw(t) + 6, lambda x, ww, a=a, r=r, t=t, s0=s0, s1=s1: lamp(w, x, Y, ww, h, a, r, t, s0, s1))
                          for t, a, r, s0, s1 in row]
     Y = y1
     spread([(46, lambda x, ww: static_text(w, x, Y, ww, h, 'Сушка', 11, align='Left')),
@@ -429,7 +432,15 @@ def status_bar(w, y1, y2, h=23):
            [(68, lambda x, ww: static_text(w, x, Y, ww, h, 'Ванночки', 11, align='Left')),
             (20, lambda x, ww: numdisp(w, x, Y, ww, h, UI + U_NBATH, RID_LW, LOCAL, digits=2, size=12, align='Left')),
             (68, lambda x, ww: static_text(w, x, Y, ww, h, 'Реагенты', 11, align='Left')),
-            (16, lambda x, ww: numdisp(w, x, Y, ww, h, UI + U_NREAG, RID_LW, LOCAL, digits=1, size=12, align='Left'))])
+            (16, lambda x, ww: numdisp(w, x, Y, ww, h, UI + U_NREAG, RID_LW, LOCAL, digits=1, size=12, align='Left')),
+            (tw(SOUND_TEXTS) + 6, lambda x, ww: sound_toggle(w, x, Y, ww, h))])
+
+SOUND_TEXTS = ('Звук вкл', 'Звук выкл')
+
+def sound_toggle(w, x, y, ww, h):
+    """SRB10010 buzzer mute (0 = sound on, 1 = off; kept after power-off): lamp + transparent button that inverts it"""
+    lamp(w, x, y, ww, h, SRB_MUTE, RID_SRB, SOUND_TEXTS, L_OK, L_OFF, dev=LOCAL)
+    button(w, x, y, ww, h, '', [a_sysbit(SRB_MUTE, switch=True)], transparent=True)
 
 def bath_scheme(w, y):
     """17 baths in a row: number coloured by state (3x30200+), reagent ID (4x40200+), busy strip (0x10+)"""
@@ -822,7 +833,7 @@ def patch_global_config():
     s = open(f, encoding='utf-8-sig').read()
     s, n = re.subn(r'<InitWindow>[^<]*</InitWindow>', '<InitWindow>%s</InitWindow>' % WIN_LOGIN, s)
     assert n == 1
-    s, n = re.subn(r'<BuzzerIsEnabled>\w+</BuzzerIsEnabled>', '<BuzzerIsEnabled>false</BuzzerIsEnabled>', s)   # no beep on touch
+    s, n = re.subn(r'<BuzzerIsEnabled>\w+</BuzzerIsEnabled>', '<BuzzerIsEnabled>true</BuzzerIsEnabled>', s)   # buzzer on; «Звук вкл/выкл» = SRB10010
     assert n == 1
     os.makedirs(OUT + '/HMI/System', exist_ok=True)
     open(OUT + '/HMI/System/GlobalConfigInfo.cfg', 'w', encoding='utf-8', newline='').write(s)

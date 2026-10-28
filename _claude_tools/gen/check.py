@@ -13,6 +13,7 @@ def tags(x):
     x=re.sub(r'<(X|Y)>[\d.]+</(X|Y)>','',x)                                # 0 coordinates are omitted by FStudio
     x=re.sub(r'<Text>[^<]*</Text>','<Text/>',x)
     x=re.sub(r'<Comment>[^<]*</Comment>','<Comment/>',x)                     # gen:status mark of build_ui
+    x=x.replace('<StationNo>1</StationNo>','')                               # panel (LOCAL) bits have no station
     x=re.sub(r'<DecimalValue>\d+</DecimalValue>','',x)                      # decimals of a value field (mm x 0.1 -> mm)
     x=x.replace('<Encoding><IsUnicode>true</IsUnicode></Encoding>','<Encoding/>')   # chardisp bytes1 (system strings)
     x=re.sub(r'<Settings><ConditionControl><EffectiveCondition><IsLogicControl>true</IsLogicControl><LogicControlCondition>.*?</ConditionControl></Settings>','<Settings><ConditionControl/></Settings>',x)   # display condition (login)
