@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-unsigned short MEM[24][8000];
+unsigned short MEM[32][8000];
 int GetWord(int a,int off){return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
 void GetMem(void*d,int a,int off,int b){memcpy(d,&MEM[a][off],b);}
@@ -23,10 +23,12 @@ static void rg(const char*t){int i;printf("=== RG %s\n",t);for(i=0;i<7;i++){prin
  printf("  msg: ");pw(U(2670),40);}
 static void ag(const char*t){int i;printf("=== AG %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(3120+i*40),40);}printf("  msg: ");pw(U(3280),40);}
 static void ps(const char*t){int i;printf("=== PS %s\n  vals:",t);for(i=0;i<16;i++)printf(" %u",MEM[0][2800+i]);printf("\n  msg: ");pw(U(2840),40);}
+static void lg(const char*t){int i;printf("=== LG %s  head=%u count=%u\n",t,MEM[26][1],MEM[26][2]);for(i=0;i<8;i++){printf("  ");pw(U(3330+i*40),40);}printf("  msg: ");pw(U(3650),40);}
 static void ob(const char*t){printf("=== OB %s\n  name: ",t);pw(U(2970),20);printf("  edit X=%u Y=%u ID=%u  dev X=%u Y=%u ID=%u step=%u\n  msg: ",MEM[0][2961],MEM[0][2962],MEM[0][2963],MEM[0][2964],MEM[0][2965],MEM[0][2966],MEM[0][2968]);pw(U(2990),40);}
 static void setname(int pos,const char*s){int i=0;unsigned short *d=&MEM[3][pos*16];
  const unsigned char*p=(const unsigned char*)s; while(*p){unsigned c=*p++; if(c>=0xC0){c=((c&0x1F)<<6)|(*p++&0x3F);} d[i++]=c;} d[i]=0;}
 int main(){
+ MEM[24][0]=2026; MEM[24][1]=10; MEM[24][2]=28; MEM[24][3]=9; MEM[24][4]=5;
  setname(0,"сульфат меди"); setname(1,"вода");
  cmd(1); cmd(12); dev("open");
  MEM[0][3]=1; cmd(4); cmd(13); dev("validate sel (P02)");
@@ -85,4 +87,9 @@ int main(){
  MEM[0][3111]=1200; MEM[0][3112]=300; MEM[0][3113]=50; cmd(114); ag("move"); printf("  mv %u %u %u cmd=%04X\n",MEM[19][0],MEM[19][1],MEM[19][2],MEM[19][3]);
  MEM[19][3]=EXEC(40); cmd(114); ag("move while moving -> busy");
  MEM[0][2832]=0; cmd(90); ps("settings open"); MEM[0][2800+9]=650; cmd(93); printf("  yes: 4x40090=%u 4x40100=%u\n",MEM[22][90],MEM[22][100]);
+ cmd(120); lg("journal open");
+ cmd(122); lg("older page");
+ { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }
+ cmd(120); lg("after 130 rack results (ring of 100)");
+ cmd(123); lg("clear 1st press"); cmd(123); lg("clear 2nd press");
  return 0;}

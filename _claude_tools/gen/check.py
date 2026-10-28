@@ -72,7 +72,9 @@ for f in sorted(glob.glob(OUT+'/Frame/Basic/*.wcfg')):
     print('%-28s %s  %s' % (name, dict(cnt), 'OK' if not probs else ''))
     for x in probs: print('    !!', x); bad+=1
 # windows referenced by actions exist
-db=sqlite3.connect(_os.path.join(TOOLS,'out','fs2.s3db')) if len(sys.argv)<2 else sqlite3.connect(sys.argv[1])
+_db=_os.path.join(TOOLS,'out','fs2.s3db') if len(sys.argv)<2 else sys.argv[1]
+if not _os.path.exists(_db): _db=_os.path.join(SRC,'System','fs2.s3db')     # build.py removes out/fs2.s3db when no window was added
+db=sqlite3.connect('file:%s?mode=ro' % _db.replace(chr(92),'/'), uri=True)   # read only: never create an empty database file
 wins={r[0] for r in db.execute('select WindowId from WindowsInfo')}
 for f in glob.glob(OUT+'/Frame/Basic/*.wcfg'):
     src=_os.path.join(SRC,'Frame','Basic',_os.path.basename(f)); srcs=open(src,encoding='utf-8-sig').read() if _os.path.exists(src) else ''

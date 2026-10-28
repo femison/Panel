@@ -866,6 +866,23 @@ def build_algorithms():
     field(w, 160, 236, 315, 30, UI + U_AGMSG, 40, 12, plate=False)
     return window_xml(WIN_ALGO, 20, 'Алгоритмы (Управление)', w)
 
+WIN_JOURNAL = '3d3e3a0a-0b79-488a-bacf-50e076b5e0ea'  # B_7 Журнал (FStudio-made empty table, now generated)
+U_LGLINES, U_LGMSG = 3330, 3650            # pr_main.c.in journal page
+
+def build_journal():
+    """panel journal: 8 entries «дд.мм чч:мм событие», newest first (ring RW6000.., kept at power-off)"""
+    w = Win()
+    static_text(w, 5, 0, 120, 30, 'Журнал', 16, align='Left')
+    button(w, 130, 0, 60, 30, '▲', cmd(121), 16)
+    button(w, 195, 0, 60, 30, '▼', cmd(122), 16)
+    button(w, 260, 0, 100, 30, 'Очистить', cmd(123), 14)
+    button(w, 365, 0, 110, 30, 'Гл. меню', [a_window(WIN_MAIN)], 14)
+    bg(w, 5, 34, 470, 8 * 26 + 4)
+    for r in range(8):
+        field(w, 8, 36 + r * 26, 464, 26, UI + U_LGLINES + r * 40, 40, 13, plate=False)
+    field(w, 5, 248, 470, 22, UI + U_LGMSG, 40, 12, plate=False)
+    return window_xml(WIN_JOURNAL, 7, 'Журнал', w)
+
 def patch_control_menu():
     """B_13: «Алгоритмы» reads the command registers (cmd 110) before opening B_20; idempotent"""
     s = open(SRC + '/Frame/Basic/%s.wcfg' % WIN_CTRL, encoding='utf-8-sig').read()
@@ -917,7 +934,7 @@ if __name__ == '__main__':
                     (WIN_REAG, build_reagents), (WIN_RASK, build_reag_ask),
                     (WIN_SET, build_settings), (WIN_PAR, build_params), (WIN_PAR2, build_params2), (WIN_PASK, build_par_ask),
                     (WIN_OBJ, build_object), (WIN_OASK, build_obj_ask), (WIN_USERS, build_users), (WIN_LOGIN, build_login),
-                    (WIN_ALGO, build_algorithms)]:
+                    (WIN_ALGO, build_algorithms), (WIN_JOURNAL, build_journal)]:
         open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, uid), 'w', encoding='utf-8', newline='').write(fn())
     print('\n'.join(FIT_LOG))
     print('ok')
@@ -960,6 +977,9 @@ def build_macros():
         'par': ('4X40000', 40000, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # Настройки / Параметры: offset = register - 40000
         'pos': ('3X30110', 30110, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # текущие X, Y, Z манипулятора
         'mv': ('4X41001', 41001, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # перемещение (абсолют): X, Y, Z, команда 41004
+        'clk': ('SRW0', 0, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),          # часы панели: год, месяц, день, час, минута
+        'lg': ('RW6000', 6000, RID_RW, LOCAL, 'LOCAL: [внутренняя память]', False),       # журнал: 100 записей по 32 слова
+        'lgh': ('RW1992', 1992, RID_RW, LOCAL, 'LOCAL: [внутренняя память]', False),      # журнал: заголовок (признак, голова, число, штативы)
         # ---- controller command registers (Modbus map, 4x41021..41082) ----
         'pv_n': ('4X41021', 41021, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'pv_cmd': ('4X41022', 41022, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
@@ -974,7 +994,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'clk', 'lg', 'lgh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:
@@ -1007,7 +1027,7 @@ def build_macros():
 def patch_main_menu():
     """menu buttons 'Протоколы', 'Анализ', 'Реагенты': run the macro (cmd) before switching window; idempotent"""
     s = open(SRC + '/Frame/Basic/%s.wcfg' % WIN_MAIN, encoding='utf-8-sig').read()
-    for wid, code in [(WIN_LIST, 1), (WIN_ANALYSIS, 60), (WIN_REAG, 80)]:
+    for wid, code in [(WIN_LIST, 1), (WIN_ANALYSIS, 60), (WIN_REAG, 80), (WIN_JOURNAL, 120)]:
         bare = '<ActionList>%s</ActionList>' % a_window(wid)
         mid = MACRO_DEV if code in DEV_CODES else MACRO
         if bare in s:

@@ -165,6 +165,11 @@
 #define C_AG_REST   113   /* PROTOCOL_RESTORE (2nd press) */
 #define C_AG_MOVE   114   /* absolute move to U_AGXYZ */
 #define C_AG_LAST   114
+#define C_LG_OPEN   120   /* journal B_7: open (newest first) */
+#define C_LG_UP     121   /* newer page */
+#define C_LG_DOWN   122   /* older page */
+#define C_LG_CLEAR  123   /* clear (2nd press) */
+#define C_LG_LAST   123
 
 /* ---------- controller command registers (Modbus map 4x41021..41082) ----------
    Format: "Modbus Command Protocol" (modbus_command_logic.pdf, 29.09.2026), decoded only in cs_*.
@@ -258,6 +263,17 @@
 #define U_AGMV   3114     /* last value read from the move command register 4x41004 */
 #define U_AGST   3120     /* 4 x 40: state lines (check, save, restore, move) */
 #define U_AGMSG  3280     /* 40: message (..3319) */
+/* journal: ring of LOGN entries in RW6000.. (kept at power-off), header RW1992..1996 */
+#define U_LGTOP  3320     /* first shown entry, 0 = newest */
+#define U_LGLINES 3330    /* LGROWS x 40 */
+#define U_LGMSG  3650     /* 40: message (..3689) */
+#define LGROWS   8
+#define LOGN     100      /* entries in the ring */
+#define LOGW     32       /* words per entry: year, month, day, hour, minute, 27 characters */
+#define LOGTXT   27
+#define LOGNEW   10       /* entries one macro run can add */
+#define LH_MAGIC 0x4C47   /* header: magic, head (next index), count, last state rack 1, rack 2 */
+#define LHW      5
 
 typedef unsigned short u16;
 
@@ -273,12 +289,12 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 3320
+#define UIW 3690
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
-   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62 };
+   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -359,6 +375,24 @@ static void ln_out(int off, int w)
     ui_wr(off, g_line, w);
 }
 static void lmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_LMSG, MSGW); }
+
+/* ---------- journal: events with the panel clock (SRW0..4), written in MacroMain ---------- */
+static u16 g_clk[6];          /* year, month, day, hour, minute, second (SRW0..5) */
+static u16 g_lh[LHW];         /* header RW1992.. */
+static int g_lh_dirty;
+static u16 g_lnew[LOGNEW][LOGW];
+static int g_lnew_n;
+static u16 g_le[LOGW];        /* entry read for the journal page */
+static void log_line(void)    /* the line built in g_line -> new journal entry */
+{
+    int i;
+    u16 *e;
+    if (g_lnew_n >= LOGNEW) return;
+    e = g_lnew[g_lnew_n++];
+    for (i = 0; i < 5; i++) e[i] = g_clk[i];
+    for (i = 0; i < LOGTXT; i++) e[5 + i] = i < g_pos ? g_line[i] : 0;
+}
+static void log_s(const u16 *s) { ln_clear(); ln_s(s); log_line(); }
 static void dmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_DMSG, DLW); }
 
 /* ---------- controller command registers ---------- */
@@ -663,6 +697,7 @@ static void dev_logic(int cmd)
         n = do_todev();
         if (!g_dev_write) break;
         cmd_send(-1, 0, R_SV);
+        ln_clear(); ln_s(S_L_TODEV); ln_n(n, 1); log_line();
         ln_clear(); ln_s(S_M_TODEV); ln_n(n, 1); ln_s(S_D_SAVING); ln_out(U_DMSG, DLW);
         break;
     case C_VAL_SEL:
@@ -687,6 +722,7 @@ static void dev_logic(int cmd)
         if (cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2])) { ui_set(U_PEND, 0); dmsg(S_D_RUNNING); break; }
         if (!confirm(C_RESTORE, 0)) { dmsg(S_D_CONF_REST); break; }
         cmd_send(-1, 0, R_RS);
+        log_s(S_L_FREST);
         dmsg(S_D_RSENT);
         break;
     case C_FROMDEV:
@@ -1119,6 +1155,8 @@ static void an_start(int r)
     }
     ui_set(U_APEND, 0);
     if (r) cmd_send(R_P2, sel + 1, R_S2); else cmd_send(R_P1, sel + 1, R_S1);
+    ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_START); ln_n(sel + 1, 2); ln_c(' ');
+    ln_name(sl + S_NAME, NAMEW); log_line();
     an_rmsg(r, S_A_M_STARTED);
 }
 
@@ -1144,6 +1182,7 @@ static void an_abort(int r)          /* confirmed in B_78 */
     if (!an_running(r)) { an_rmsg(r, S_A_M_NOTRUN); return; }
     if (cs_busy(g_cv[R_CC])) { an_rmsg(r, S_A_M_CBUSY); return; }
     cmd_send(R_CR, r + 1, R_CC);
+    ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_ABORT); log_line();
     an_rmsg(r, S_A_M_ABORTED);
 }
 
@@ -1152,6 +1191,7 @@ static void an_resume(int r)
     if (!an_paused(r)) { an_rmsg(r, S_A_M_NOPAUSE); return; }
     if (cs_busy(g_cv[R_RC])) { an_rmsg(r, S_A_M_CBUSY); return; }
     cmd_send(R_RR, r + 1, R_RC);
+    ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_RESUME); log_line();
     an_rmsg(r, S_A_M_RESUMED);
 }
 
@@ -1208,6 +1248,76 @@ static void an_logic(int cmd)
     an_panel(1);
 }
 
+/* ---------- journal: rack results seen on reads, journal page B_7 ---------- */
+static int lg_code(u16 v)             /* 0 = nothing to log; else state + error, changes are logged */
+{
+    int t = cs_state(v);
+    if (cs_paused(v)) return 0x100 | cs_err(v);
+    if (t == CS_OK) return 0x200;
+    if (t == CS_ERR) return 0x300 | cs_err(v);
+    return 0;
+}
+static void log_racks(void)           /* pr_dev, after the rack command registers were read */
+{
+    int r, c;
+    for (r = 0; r < 2; r++) {
+        c = lg_code(g_cv[r ? R_S2 : R_S1]);
+        if (c == g_lh[3 + r]) continue;
+        g_lh[3 + r] = (u16)c; g_lh_dirty = 1;
+        if (!c) continue;
+        ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1);
+        if ((c >> 8) == 2) ln_s(S_L_DONE);
+        else if ((c >> 8) == 3 && (c & 0x3F) == E_INTERRUPTED) ln_s(S_L_ABORTED);
+        else { ln_s((c >> 8) == 1 ? S_L_PAUSE : S_L_ERR); ln_cerr(c & 0x3F); }
+        log_line();
+    }
+}
+static u16 g_lall[LOGN * LOGW];       /* the ring, read for the journal page */
+static int lg_count(void) { return g_lh[2] <= LOGN ? g_lh[2] : LOGN; }
+static void lg_refresh(const u16 *msg)
+{
+    int r, k, i, n = lg_count(), top = ui_get(U_LGTOP);
+    u16 *e;
+    for (r = 0; r < LGROWS; r++) {
+        ln_clear();
+        k = top + r;
+        if (k < n) {
+            e = g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW;   /* k = 0: newest */
+            ln_n(e[2], 2); ln_c('.'); ln_n(e[1], 2); ln_c(' '); ln_n(e[3], 2); ln_c(':'); ln_n(e[4], 2); ln_c(' ');
+            for (i = 0; i < LOGTXT && e[5 + i]; i++) ln_c(e[5 + i]);
+        }
+        ln_out(U_LGLINES + r * MSGW, MSGW);
+    }
+    ln_clear();
+    if (msg) ln_s(msg);
+    else if (!n) ln_s(S_L_EMPTY);
+    else { ln_s(S_L_CNT); ln_n(top + 1, 1); ln_c('-'); ln_n(top + LGROWS < n ? top + LGROWS : n, 1); ln_s(S_L_OF); ln_n(n, 1); }
+    ln_out(U_LGMSG, MSGW);
+}
+static void lg_logic(int cmd)
+{
+    int top = ui_get(U_LGTOP), n = lg_count();
+    if (cmd != C_LG_CLEAR) ui_set(U_PEND, 0);
+    switch (cmd) {
+    case C_LG_OPEN: top = 0; break;
+    case C_LG_UP: top = top >= LGROWS ? top - LGROWS : 0; break;
+    case C_LG_DOWN: if (top + LGROWS < n) top += LGROWS; break;
+    case C_LG_CLEAR:
+        if (!confirm(C_LG_CLEAR, 0)) { ui_set(U_LGTOP, top); lg_refresh(S_L_CONF); return; }
+        g_lh[1] = 0; g_lh[2] = 0; g_lh_dirty = 1; top = 0;
+        log_s(S_L_CLEARED);
+        /* the new entry is written in MacroMain; show it already */
+        for (n = 0; n < LOGW; n++) g_lall[n] = g_lnew[0][n];
+        g_lh[1] = 1; g_lh[2] = 1;
+        ui_set(U_LGTOP, 0); lg_refresh(0);
+        g_lh[1] = 0; g_lh[2] = 0;
+        return;
+    }
+    if (top >= n) top = 0;
+    ui_set(U_LGTOP, top);
+    lg_refresh(0);
+}
+
 /* ---------- reagent page B_3: panel IDs (from the names) vs. the controller (4x40300..) ---------- */
 static int rg_diff(int p) { return ui_get(U_RDOK) && ui_get(U_RDEV + p) != g_reag[p]; }
 static int rg_changed(void)
@@ -1241,6 +1351,12 @@ static void rg_write(void)            /* the write itself is done in MacroMain (
 {
     int p;
     g_rg_write = 1;
+    for (p = 0; p < REAG_MAX; p++) {
+        if (ui_get(U_RDOK) && ui_get(U_RDEV + p) == g_reag[p]) continue;
+        ln_clear(); ln_s(S_L_POS); ln_n(p + 1, 1); ln_s(S_L_ID); ln_n(ui_get(U_RDEV + p), 1); ln_c(0x2192); ln_n(g_reag[p], 1);
+        if (pos_named(p)) { ln_c(' '); ln_name(g_rn + p * NAMEW, NAMEW); }
+        log_line();
+    }
     for (p = 0; p < REAG_MAX; p++) ui_set(U_RDEV + p, g_reag[p]);
     ui_set(U_RDOK, 1);
 }
@@ -1278,6 +1394,7 @@ static void ps_write(void)            /* the write itself is done in MacroMain (
 {
     int i;
     g_ps_write = 1;
+    log_s(ps_page() ? S_L_PARAMS : S_L_SETS);
     for (i = 0; i < PAR_MAX; i++) ui_set(U_PO + i, ui_get(U_PV + i));
 }
 static void ps_logic(int cmd)
@@ -1312,10 +1429,14 @@ static int ob_changed(void)
     return 0;
 }
 static void ob_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_OMSG, MSGW); }
+static void ob_name(void);
 static void ob_write(void)
 {
     int i;
     g_ob_write = 1;
+    ob_name(); ln_clear(); ln_s(S_L_COORD); for (i = 0; i < 20 && ui_get(U_ONAME + i); i++) ln_c(ui_get(U_ONAME + i));
+    if (ob_isbath() && ui_get(U_OX + 2) != ui_get(U_OO + 2)) { ln_s(S_L_ID); ln_n(ui_get(U_OX + 2), 1); }
+    log_line();
     for (i = 0; i < 3; i++) ui_set(U_OO + i, ui_get(U_OX + i));
 }
 static void ob_name(void)
@@ -1403,6 +1524,7 @@ static void ag_logic(int cmd)
     case C_AG_SAVE:
         if (ag_busy()) break;
         cmd_send(-1, 0, R_SV);
+        log_s(S_L_FSAVE);
         ag_msg(S_G_SENT);
         break;
     case C_AG_REST:
@@ -1410,6 +1532,7 @@ static void ag_logic(int cmd)
         if (cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2])) { ui_set(U_PEND, 0); ag_msg(S_D_RUNNING); break; }
         if (!confirm(C_AG_REST, 0)) { ag_msg(S_D_CONF_REST); break; }
         cmd_send(-1, 0, R_RS);
+        log_s(S_L_FREST);
         ag_msg(S_G_SENT);
         break;
     case C_AG_MOVE:
@@ -1534,6 +1657,7 @@ static int pr_logic(void)
     if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
     if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
+    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST) { lg_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
 
@@ -1684,6 +1808,10 @@ int MacroMain()
     GetMem(g_rn, @rn@, 0, REAG_MAX * 16 * 2);
     GetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
     g_stm_dirty = 0; g_rk_dirty = 0; g_rkidx_set = 0; g_dev_write = 0;
+    GetMem(g_clk, @clk@, 0, 10);
+    GetMem(g_lh, @lgh@, 0, LHW * 2);
+    g_lnew_n = 0; g_lh_dirty = 0;
+    if (g_lh[0] != LH_MAGIC) { for (n = 0; n < LHW; n++) g_lh[n] = 0; g_lh[0] = LH_MAGIC; g_lh_dirty = 1; }
 
     cmd = g_ui[U_CMD];
     /* reagent ID is assigned automatically: ID = position number if the position has a name, else 0 */
@@ -1743,7 +1871,10 @@ int MacroMain()
     }
     if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
 /*}DEV*/
+    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST)
+        for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
 
     g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0;
     pr_logic();
@@ -1764,6 +1895,13 @@ int MacroMain()
     if (g_stm_dirty) SetMem(g_stm, @stm@, 0, 4);
     if (g_rk_dirty) SetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
     if (g_rkidx_set) SetWord(@rkidx@, 0, RK_PROTO);
+    for (n = 0; n < g_lnew_n; n++) {      /* journal: append to the ring */
+        SetMem(g_lnew[n], @lg@, g_lh[1] * LOGW, LOGW * 2);
+        g_lh[1] = (u16)((g_lh[1] + 1) % LOGN);
+        if (g_lh[2] < LOGN) g_lh[2]++;
+        g_lh_dirty = 1;
+    }
+    if (g_lh_dirty) SetMem(g_lh, @lgh@, 0, LHW * 2);
 /*DEV{*/
     /* pr_dev only: write the controller */
     if (g_rg_write) SetMem(g_reag, @reag@, 0, REAG_MAX * 2);     /* "Set" / "Yes" only */

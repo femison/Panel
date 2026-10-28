@@ -20,7 +20,7 @@ for d, _, files in os.walk(os.path.join(OUT, 'HMI')):
     for f in files:
         src = os.path.join(d, f)
         pairs.append((src, os.path.join(ROOT, os.path.relpath(src, OUT))))
-if os.path.exists(os.path.join(OUT, 'fs2.s3db')):
+if os.path.exists(os.path.join(OUT, 'fs2.s3db')) and os.path.getsize(os.path.join(OUT, 'fs2.s3db')) > 0:   # an empty file = created by sqlite by mistake
     pairs.append((os.path.join(OUT, 'fs2.s3db'), os.path.join(ROOT, 'HMI', 'System', 'fs2.s3db')))
 for src, dst in pairs:
     if os.path.exists(dst):

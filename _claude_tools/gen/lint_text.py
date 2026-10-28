@@ -5,7 +5,7 @@ sys.path.insert(0,G)
 from build_ui import text_w
 OUT=_os.path.join(TOOLS,'out','HMI','Frame','Basic')
 data=open(_os.path.join(TOOLS,'test','ui_dump.bin'),'rb').read()
-N=3320; snaps=[struct.unpack('<%dH'%N,data[i:i+N*2]) for i in range(0,len(data),N*2)]
+N=3690; snaps=[struct.unpack('<%dH'%N,data[i:i+N*2]) for i in range(0,len(data),N*2)]
 names={}
 bad=0
 for f in glob.glob(OUT+'/7e2b9c41*.wcfg')+[OUT+'/1a463a6a-f7a4-48b9-b0da-4e7ebe52c4f3.wcfg',OUT+'/fde68d36-47cf-4442-a085-f99dde74368a.wcfg',OUT+'/278fa856-2017-4bda-b204-5066ec53d2bb.wcfg',OUT+'/01d9baca-dc94-4986-9981-d4db7b57f0e9.wcfg',OUT+'/c4b65ba5-d42f-4ca4-9c04-fb0926f2c57f.wcfg']:
