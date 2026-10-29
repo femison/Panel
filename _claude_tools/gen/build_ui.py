@@ -997,6 +997,7 @@ def build_macros():
         'par': ('4X40000', 40000, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # Настройки / Параметры: offset = register - 40000
         'pos': ('3X30110', 30110, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # текущие X, Y, Z манипулятора
         'mv': ('4X41001', 41001, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # перемещение (абсолют): X, Y, Z, команда 41004
+        'verr': ('3X30340', 30340, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # ошибка проверки: протокол, шаг, поле
         'rk1': ('3X30300', 30300, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 1: состояние .. статус START (10 слов)
         'rk2': ('3X30316', 30316, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 2
         'clk': ('SRW0', 0, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),          # часы панели: год, месяц, день, час, минута
@@ -1016,7 +1017,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'clk', 'lg', 'lgh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'clk', 'lg', 'lgh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:

@@ -94,6 +94,9 @@ int main(){
  MEM[27][0]=7; MEM[27][7]=12; R(5)=ERR(9,40); cmd(60); an("state regs: error 9, reagent 12");
  MEM[27][0]=5; R(5)=OK(100); cmd(60); an("state regs: complete");
  MEM[28][0]=6; cmd(60); an("rack 2 cancelled");
+ MEM[29][0]=5; MEM[29][1]=3; MEM[29][2]=4; cmd(12); dev("validation error P05 step 3 field TIME");
+ MEM[29][0]=7; MEM[29][1]=0; MEM[29][2]=1; cmd(12); dev("validation error P07 step count");
+ MEM[29][0]=0; cmd(12); dev("no validation error");
  cmd(120); lg("journal open");
  cmd(122); lg("older page");
  { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }

@@ -52,6 +52,7 @@ int main(){ DF=fopen("ui_dump.bin","wb");
  cmd(60); MEM[0][1200]=1; cmd(61); MEM[0][1204]=2; cmd(66); cmd(67); cmd(62); cmd(62); cmd(69);
  R(7)=PAUSE(17,127); cmd(60); R(7)=ERR(27,0); cmd(60); R(11)=ERR(17,127); R(10)=2; R(7)=PAUSE(17,50); cmd(60);
  for(int e=1;e<=28;e++){R(5)=ERR(e,50); R(9)=ERR(e,127); R(8)=1; cmd(60); R(5)=PAUSE(e,50); cmd(60); R(1)=ERR(e,127); R(2)=ERR(e,100); R(3)=ERR(e,127); cmd(12);}
+ MEM[29][0]=40; MEM[29][1]=20; MEM[29][2]=1; cmd(12); MEM[29][0]=0;
  cmd(120); cmd(122); cmd(121); cmd(123); cmd(123); cmd(120);
  { int st,ph; for(st=0;st<8;st++) for(ph=0;ph<6;ph++){ MEM[27][0]=st; MEM[27][1]=40; MEM[27][2]=20; MEM[27][3]=ph; MEM[27][4]=117; MEM[27][5]=3599; MEM[27][6]=28; MEM[27][7]=255;
    MEM[28][0]=7-st; MEM[28][1]=1; MEM[28][2]=1; MEM[28][3]=5-ph; MEM[28][4]=st==0?1:(st==1?200:(st==2?201:300)); MEM[28][5]=59; MEM[28][6]=1; R(5)=st==7?ERR(9,10):OK(100); cmd(60);} }

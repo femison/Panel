@@ -278,6 +278,7 @@
 #define U_RSC    3700     /* 2 x RSW: state, protocol, step, phase, place, time left, pause reason, error detail, next place, START */
 #define RSW      10
 #define U_RSOK   3720     /* 1 = read at least once */
+#define U_VERR   3721     /* 3: validation error 3x30340..30342: protocol (0 = none), step, field */
 #define RS_IDLE   0
 #define RS_RUN    1
 #define RS_WAIT   2
@@ -679,6 +680,7 @@ static void do_fromdev(void)
     ln_clear(); ln_s(S_M_FROMDEV); ln_n(cnt, 1); ln_out(U_DMSG, DLW);
 }
 
+static const u16 *const VFTXT[5] = { S_D_VF1, S_D_VF2, S_D_VF3, S_D_VF4, S_D_VF5 };
 static void dev_refresh(void)
 {
     int sel = ui_get(U_SEL);
@@ -702,7 +704,12 @@ static void dev_logic(int cmd)
     int n, sel;
     switch (cmd) {
     case C_DEV_OPEN:
-        dmsg(S_D_HELLO);
+        if (ui_get(U_VERR) >= 1 && ui_get(U_VERR) <= NSLOT) {    /* the controller found an error in a protocol */
+            ln_clear(); ln_s(S_D_VERR); ln_n(ui_get(U_VERR), 2);
+            if (ui_get(U_VERR + 1)) { ln_s(S_D_VSTEP); ln_n(ui_get(U_VERR + 1), 1); }
+            if (ui_get(U_VERR + 2) >= 1 && ui_get(U_VERR + 2) <= 5) { ln_s(S_D_VFIELD); ln_s(VFTXT[ui_get(U_VERR + 2) - 1]); ln_c(0xBB); }
+            ln_out(U_DMSG, DLW);
+        } else dmsg(S_D_HELLO);
         break;
     case C_TODEV:                         /* write all + PROTOCOL_SAVE */
         if (dev_busy()) break;
@@ -1884,6 +1891,10 @@ int MacroMain()
     if ((cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) || (cmd >= C_AG_OPEN && cmd <= C_AG_LAST)) {
         g_cv[R_VN] = GetWord(@pv_n@, 0);  g_cv[R_VC] = GetWord(@pv_cmd@, 0);
         g_cv[R_SV] = GetWord(@ps_cmd@, 0); g_cv[R_RS] = GetWord(@pr_cmd@, 0);
+        if (cmd == C_DEV_OPEN) {          /* validation error: protocol, step, field (3x30340..30342) */
+            GetMem(g_ui + U_VERR, @verr@, 0, 6);
+            for (n = 0; n < 3; n++) g_uid[U_VERR + n] = 1;
+        }
     }
     if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
