@@ -1161,6 +1161,51 @@ def patch_baths():
     open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, WIN_BATHS), 'w', encoding='utf-8', newline='').write(s[:a] + allx + s[b:])
     print('Ванночки: elements %d -> %d' % (len(els), len(keep)))
 
+# ---------------------------------------------------------------- flood banner on every page
+FLOOD_MARK = '<Comment>gen:flood</Comment>'
+FLOOD_BIT = 10030          # 1x10030 протечка в прибор (1 = вода; полярность как у лампы «Затопление» в STATUS_ROW1)
+
+def flood_banner(X=0, Y=105, w=480, h=56):
+    """red bar «ЗАТОПЛЕНИЕ ПРИБОРА!» above all elements of a window; shown only while the flood bit is 1
+    (display condition bit logic; the off state is transparent too, in case the condition is not applied)"""
+    x = set_pos(T_LAMP, X, Y, w, h)
+    x = graph(x, GR_RECT)
+    x = dev_addr(x, (10033, RID_1X), (FLOOD_BIT, RID_1X, DEV))
+    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#00FFFFFF</BackgroundFillColor>'])
+    x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
+    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#00000000</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
+    x = subst(x, '<Text/>', ['<Text/>', '<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')])
+    x = font_size(x, 26)
+    addr = ('<Address><CharInputAddressLength/><DataType>UInt16</DataType><Raw><AddressWidth>Bit</AddressWidth><DeviceId>%s</DeviceId>'
+            '<MainAddress>%d</MainAddress><RegisterId>%d</RegisterId><StationNo>1</StationNo><NewSubAddressIndexType>Constant</NewSubAddressIndexType>'
+            '<Version>4</Version><Length>1</Length></Raw><RecipeAddress/><RecipePath/><Speed>Normal</Speed><UnionKey/><AddressLength>1</AddressLength>'
+            '<Version>5</Version><OccupiedWord>1</OccupiedWord></Address>') % (DEV, FLOOD_BIT, RID_1X)
+    cond = ('<Settings><ConditionControl><EffectiveCondition><IsLogicControl>true</IsLogicControl><LogicControlCondition>'
+            '<LogicConditionItems><LogicConditionItem><BitLogic>%s<BitStatus>On</BitStatus></BitLogic><LogicCondition>Bit</LogicCondition>'
+            '</LogicConditionItem></LogicConditionItems></LogicControlCondition>'
+            '</EffectiveCondition><EffectiveType>Condition</EffectiveType></ConditionControl></Settings>') % addr
+    x = subst(x, '<Settings><ConditionControl/></Settings>', [cond])
+    return x.replace('<Comment/>', FLOOD_MARK, 1)
+
+def add_flood_banner():
+    """every full-size page (not popups, keyboards, system windows): the banner with the highest Z; idempotent"""
+    n = 0
+    for src in sorted(glob.glob(SRC + '/Frame/Basic/*.wcfg')):
+        name = os.path.basename(src)
+        out = '%s/HMI/Frame/Basic/%s' % (OUT, name)
+        s = open(out if os.path.exists(out) else src, encoding='utf-8-sig').read()
+        if '<IsPopup>true</IsPopup>' in s or '<Width>480</Width><WindowBackground>' not in s:
+            continue
+        a, b = s.index('<Graphicses>') + 12, s.rindex('</Graphicses>')
+        els = [e for e in elements(s) if FLOOD_MARK not in e]
+        z = max([int(v) for v in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))] or [0]) + 1
+        cid = max([int(v) for v in re.findall(r'<ComponentId>(\d+)</ComponentId>', ''.join(els))] or [0]) + 1
+        x = re.sub(r'<ZIndex>\d+</ZIndex>', '<ZIndex>%d</ZIndex>' % z, flood_banner(), count=1)
+        x = re.sub(r'<ComponentId>\d+</ComponentId>', '<ComponentId>%d</ComponentId>' % cid, x, count=1)
+        open(out, 'w', encoding='utf-8', newline='').write(s[:a] + ''.join(els) + fresh_ids(x) + s[b:])
+        n += 1
+    print('flood banner: %d pages' % n)
+
 if __name__ == '__main__':
     patch_reagent_windows()
     patch_baths()
@@ -1171,3 +1216,4 @@ if __name__ == '__main__':
     patch_control_menu()
     patch_devices()
     patch_connect()
+    add_flood_banner()
