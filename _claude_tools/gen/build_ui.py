@@ -421,7 +421,17 @@ STATUS_ROW2 = [('Штатив 1', 10020, RID_1X, L_OFF, L_OK),       # 1x10020 �
                ('Промывка', 42, RID_0X, L_OK, L_BUSY)]         # 0x42 узел промывки занят
 # Coils marked "not implemented on the MCU" in the Modbus map: reading them fails and, merged into one request with
 # the neighbours, breaks the whole window ("Communication error"). Their elements are hidden until the firmware has them.
-COILS_NOT_IN_FIRMWARE = {40, 41, 42, 100, 101, 102, 103, 104, 115, 116, 121, 122}
+def coils_not_in_firmware():
+    """coils (0x) marked «Реализовано на МК» = нет in docs/Карта Modbus.xlsx - read at every build"""
+    import openpyxl
+    wb = openpyxl.load_workbook(os.path.join(TOOLS, 'docs', 'Карта Modbus.xlsx'), read_only=True, data_only=True)
+    out = set()
+    for r in list(wb.worksheets[0].iter_rows(values_only=True))[1:]:
+        r = tuple(r) + (None,) * 10
+        if isinstance(r[2], (int, float)) and r[2] < 10000 and r[7] is not True:
+            out.add(int(r[2]))
+    return out
+COILS_NOT_IN_FIRMWARE = coils_not_in_firmware()
 STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
 NBATH = 17
 RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
@@ -906,7 +916,8 @@ WIN_DEVICES2 = 'be49d2dc-aeeb-4f79-90b0-b38641041980'  # B_63 page 2: coils 100.
 
 def patch_devices():
     """B_17: drop the toggles of COILS_NOT_IN_FIRMWARE and the link to page 2 when all its coils are such; idempotent"""
-    s = open(SRC + '/Frame/Basic/%s.wcfg' % WIN_DEVICES, encoding='utf-8-sig').read()
+    # the FStudio-made window as it was before any patch (orig/), so coils added to the firmware come back
+    s = open(os.path.join(TOOLS, 'orig', '%s.wcfg' % WIN_DEVICES), encoding='utf-8-sig').read()
     keep, dropped = [], []
     for e in elements(s):
         m = re.search(r'<ReadBitAddress>.*?<MainAddress>(\d+)</MainAddress>', e, re.S) if 'SwitchChangeInfo' in e[:60] else None
@@ -986,6 +997,8 @@ def build_macros():
         'par': ('4X40000', 40000, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # Настройки / Параметры: offset = register - 40000
         'pos': ('3X30110', 30110, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # текущие X, Y, Z манипулятора
         'mv': ('4X41001', 41001, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # перемещение (абсолют): X, Y, Z, команда 41004
+        'rk1': ('3X30300', 30300, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 1: состояние .. статус START (10 слов)
+        'rk2': ('3X30316', 30316, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 2
         'clk': ('SRW0', 0, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),          # часы панели: год, месяц, день, час, минута
         'lg': ('RW6000', 6000, RID_RW, LOCAL, 'LOCAL: [внутренняя память]', False),       # журнал: 100 записей по 32 слова
         'lgh': ('RW1992', 1992, RID_RW, LOCAL, 'LOCAL: [внутренняя память]', False),      # журнал: заголовок (признак, голова, число, штативы)
@@ -1003,7 +1016,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'clk', 'lg', 'lgh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rkbuf', 'rkidx', 'clk', 'lg', 'lgh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:

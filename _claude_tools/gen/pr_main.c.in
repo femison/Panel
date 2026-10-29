@@ -274,6 +274,18 @@
 #define LOGNEW   10       /* entries one macro run can add */
 #define LH_MAGIC 0x4C47   /* header: magic, head (next index), count, last state rack 1, rack 2 */
 #define LHW      5
+/* rack state registers 3x30300.. (rack 1) / 3x30316.. (rack 2), map of 29.10: cache in UI memory */
+#define U_RSC    3700     /* 2 x RSW: state, protocol, step, phase, place, time left, pause reason, error detail, next place, START */
+#define RSW      10
+#define U_RSOK   3720     /* 1 = read at least once */
+#define RS_IDLE   0
+#define RS_RUN    1
+#define RS_WAIT   2
+#define RS_PAUSE  3
+#define RS_RETURN 4
+#define RS_DONE   5
+#define RS_CANCEL 6
+#define RS_ERROR  7
 
 typedef unsigned short u16;
 
@@ -289,12 +301,12 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 3690
+#define UIW 3750
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
-   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66 };
+   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1026,8 +1038,24 @@ static void an_line(int r, int line) { ln_out(U_APANEL + r * APSTEP + line * APW
 static void an_rmsg(int r, const u16 *m) { ln_clear(); ln_s(m); an_line(r, 3); }
 
 static u16 an_v(int r) { return g_cv[r ? R_S2 : R_S1]; }
-static int an_busy(int r) { return cs_busy(an_v(r)); }     /* protocol in work: sent, running or paused */
-static int an_paused(int r) { return cs_paused(an_v(r)); }
+static int rs_ok(void) { return ui_get(U_RSOK) != 0; }
+static int rs(int r, int k) { return ui_get(U_RSC + r * RSW + k); }
+static int rs_work(int st) { return st >= RS_RUN && st <= RS_RETURN; }
+/* protocol in work: sent, running, waiting, paused, returning (state register; without it - the START register) */
+static int an_busy(int r) { return rs_ok() ? (rs_work(rs(r, 0)) || cs_state(an_v(r)) == CS_SENT) : cs_busy(an_v(r)); }
+static int an_paused(int r) { return rs_ok() ? rs(r, 0) == RS_PAUSE : cs_paused(an_v(r)); }
+static const u16 *const RSTXT[8] = { S_A_IDLE, S_A_RUN, S_A_WAIT, S_A_PAUSE, S_A_RETURNING, S_A_DONE, S_A_CANCELLED, S_A_ERROR };
+static const u16 *const PHTXT[6] = { S_A_PH0, S_A_PH1, S_A_PH2, S_A_PH3, S_A_PH4, S_A_PH5 };
+static void ln_mmss(unsigned int t) { ln_n(t / 60, 1); ln_c(':'); ln_n(t % 60, 2); }
+static void ln_place(int p)           /* 1/2 home, 101..117 baths, 200 washer, 201 dryer, 300 manipulator */
+{
+    if (p == 1 || p == 2) ln_s(S_A_PL_HOME);
+    else if (p >= 101 && p <= 117) { ln_s(S_O_BATH); ln_n(p - 100, 1); }
+    else if (p == 200) ln_s(S_O_WASH);
+    else if (p == 201) ln_s(S_O_DRY);
+    else if (p == 300) ln_s(S_A_PL_MANIP);
+    else ln_c('-');
+}
 
 static void an_panel(int r)
 {
@@ -1037,6 +1065,8 @@ static void an_panel(int r)
     /* line 0: rack + state */
     ln_clear(); ln_s(S_A_RACK); ln_n(r + 1, 1); ln_s(S_A_DASH);
     if (!ui_get(U_AREAD)) ln_s(S_A_UNKNOWN);
+    else if (t == CS_SENT && !rs_work(rs(r, 0))) ln_s(S_A_SENT);
+    else if (rs_ok() && rs(r, 0) <= RS_ERROR) ln_s(RSTXT[rs(r, 0)]);
     else if (t == CS_NONE) ln_s(S_A_IDLE);
     else if (t == CS_SENT) ln_s(S_A_SENT);
     else if (an_paused(r)) ln_s(S_A_PAUSE);
@@ -1045,7 +1075,8 @@ static void an_panel(int r)
     else if (cs_err(v) == E_INTERRUPTED) ln_s(S_A_ABORTED);
     else ln_s(S_A_ERROR);
     an_line(r, 0);
-    /* line 1: protocol */
+    /* line 1: protocol (while in work - the one the rack runs, 3x30301) */
+    if (rs_ok() && rs_work(rs(r, 0)) && rs(r, 1) >= 1 && rs(r, 1) <= NSLOT) sel = rs(r, 1) - 1;
     ln_clear();
     if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
         ln_n(sel + 1, 2); ln_c(' '); ln_name(g_st + sel * SLOTW + S_NAME, NAMEW);
@@ -1054,6 +1085,12 @@ static void an_panel(int r)
     /* line 2: progress or estimate */
     ln_clear();
     if (an_paused(r)) ln_s(S_A_PAUSEHINT);
+    else if (rs_ok() && rs_work(rs(r, 0))) {          /* step 3/7, phase, time left of the soak */
+        ln_s(S_SH); ln_n(rs(r, 2), 1);
+        if (sel < NSLOT) { ln_c('/'); ln_n(g_st[sel * SLOTW + S_CNT], 1); }
+        if (rs(r, 3) <= 5) { ln_c(' '); ln_s(PHTXT[rs(r, 3)]); }
+        if (rs(r, 5)) { ln_c(' '); ln_mmss(rs(r, 5)); }
+    }
     else if (t == CS_RUN && cs_prog(v) <= 100) { ln_s(S_A_PROG); ln_n(cs_prog(v), 1); ln_c('%'); }
     else if (t == CS_RUN) ln_s(S_A_RUNNING);
     else if (sel < NSLOT && (g_st[sel * SLOTW + S_FLG] & F_USED)) {
@@ -1065,11 +1102,20 @@ static void an_panel(int r)
 static void an_status_msg(int r)       /* line 3 on refresh: error / resume / cancel state */
 {
     u16 v = an_v(r);
+    int n;
     ln_clear();
     if (g_cv[R_CR] == r + 1 && (cs_busy(g_cv[R_CC]) || (cs_state(g_cv[R_CC]) == CS_ERR && an_busy(r)))) {
         if (cs_busy(g_cv[R_CC])) { ln_s(S_A_CANCEL); ln_s(S_A_RETURN); } else ln_cerr(cs_err(g_cv[R_CC]));
     } else if (g_cv[R_RR] == r + 1 && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
         ln_cerr(cs_err(g_cv[R_RC]));
+    } else if (rs_ok() && rs(r, 0) == RS_PAUSE) {
+        ln_cerr(rs(r, 6));                    /* reason of the pause (3x30306) */
+    } else if (rs_ok() && rs(r, 0) == RS_ERROR) {
+        n = cs_err(v) ? cs_err(v) : rs(r, 6);
+        if (rs(r, 7)) { ln_s(S_X); ln_n(n, 1); ln_s(S_A_REAGID); ln_n(rs(r, 7), 1); }   /* 3x30307: ID of the reagent */
+        else ln_cerr(n);
+    } else if (rs_ok() && rs_work(rs(r, 0))) {
+        ln_s(S_A_PLACE); ln_place(rs(r, 4));
     } else if ((cs_state(v) == CS_ERR && cs_err(v) != E_INTERRUPTED) || an_paused(r)) {
         ln_cerr(cs_err(v));                  /* error of a finished command / reason of the pause */
     }
@@ -1249,9 +1295,18 @@ static void an_logic(int cmd)
 }
 
 /* ---------- journal: rack results seen on reads, journal page B_7 ---------- */
-static int lg_code(u16 v)             /* 0 = nothing to log; else state + error, changes are logged */
+static int lg_code(int r, u16 v)      /* 0 = nothing to log; else state + error, changes are logged */
 {
     int t = cs_state(v);
+    if (rs_ok()) {
+        switch (rs(r, 0)) {
+        case RS_PAUSE: return 0x100 | (rs(r, 6) & 0x3F);
+        case RS_DONE: return 0x200;
+        case RS_CANCEL: return 0x300 | E_INTERRUPTED;
+        case RS_ERROR: return 0x300 | (cs_err(v) ? cs_err(v) : (rs(r, 6) & 0x3F));
+        }
+        return 0;
+    }
     if (cs_paused(v)) return 0x100 | cs_err(v);
     if (t == CS_OK) return 0x200;
     if (t == CS_ERR) return 0x300 | cs_err(v);
@@ -1261,7 +1316,7 @@ static void log_racks(void)           /* pr_dev, after the rack command register
 {
     int r, c;
     for (r = 0; r < 2; r++) {
-        c = lg_code(g_cv[r ? R_S2 : R_S1]);
+        c = lg_code(r, g_cv[r ? R_S2 : R_S1]);
         if (c == g_lh[3 + r]) continue;
         g_lh[3 + r] = (u16)c; g_lh_dirty = 1;
         if (!c) continue;
@@ -1832,6 +1887,10 @@ int MacroMain()
     }
     if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
+        GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);          /* rack state registers */
+        GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
+        g_ui[U_RSOK] = 1;
+        for (n = 0; n <= 2 * RSW; n++) g_uid[U_RSC + n] = 1;
     }
     if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
         g_cv[R_P1] = GetWord(@an1_proto@, 0); g_cv[R_P2] = GetWord(@an2_proto@, 0);

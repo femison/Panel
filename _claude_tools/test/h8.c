@@ -87,6 +87,13 @@ int main(){
  MEM[0][3111]=1200; MEM[0][3112]=300; MEM[0][3113]=50; cmd(114); ag("move"); printf("  mv %u %u %u cmd=%04X\n",MEM[19][0],MEM[19][1],MEM[19][2],MEM[19][3]);
  MEM[19][3]=EXEC(40); cmd(114); ag("move while moving -> busy");
  MEM[0][2832]=0; cmd(90); ps("settings open"); MEM[0][2800+9]=650; cmd(93); printf("  yes: 4x40090=%u 4x40100=%u\n",MEM[22][90],MEM[22][100]);
+ /* rack state registers 3x30300.. (bank 27) / 3x30316.. (bank 28) */
+ MEM[0][1201]=2; MEM[27][0]=1; MEM[27][1]=2; MEM[27][2]=3; MEM[27][3]=5; MEM[27][4]=105; MEM[27][5]=135; R(5)=EXEC(30); cmd(60); an("state regs: running step 3 soak 2:15 in bath 5");
+ MEM[27][0]=3; MEM[27][6]=16; cmd(60); an("state regs: paused, reason 16");
+ MEM[0][1200]=0; R(9)=0; cmd(70); an("resume while paused (state regs)");
+ MEM[27][0]=7; MEM[27][7]=12; R(5)=ERR(9,40); cmd(60); an("state regs: error 9, reagent 12");
+ MEM[27][0]=5; R(5)=OK(100); cmd(60); an("state regs: complete");
+ MEM[28][0]=6; cmd(60); an("rack 2 cancelled");
  cmd(120); lg("journal open");
  cmd(122); lg("older page");
  { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }

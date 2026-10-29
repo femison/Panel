@@ -14,7 +14,7 @@ static void pw(unsigned short *p,int w){int i;for(i=0;i<w&&p[i];i++){unsigned c=
 #define OK(p)      (0x8000|((p)<<6))
 #define ERR(e,p)   (0xC000|((p)<<6)|(e))
 #define PAUSE(e,p) (0x4000|((p)<<6)|(e))   /* assumption: executing + reason */
-static FILE*DF; static void cmd(int c){MEM[0][0]=c;MacroMain();fwrite(MEM[0],2,3690,DF);}
+static FILE*DF; static void cmd(int c){MEM[0][0]=c;MacroMain();fwrite(MEM[0],2,3750,DF);}
 static void dev(const char*t){int i;printf("=== DEV %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(1960+i*48),48);}printf("  msg: ");pw(U(2160),48);
  printf("  regs: VN=%u VC=%04X SV=%04X RS=%04X\n",R(0),R(1),R(2),R(3));}
 static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for(l=0;l<4;l++){printf("  r%d.%d ",r+1,l);pw(U(1220+r*120+l*30),30);}
@@ -53,4 +53,6 @@ int main(){ DF=fopen("ui_dump.bin","wb");
  R(7)=PAUSE(17,127); cmd(60); R(7)=ERR(27,0); cmd(60); R(11)=ERR(17,127); R(10)=2; R(7)=PAUSE(17,50); cmd(60);
  for(int e=1;e<=28;e++){R(5)=ERR(e,50); R(9)=ERR(e,127); R(8)=1; cmd(60); R(5)=PAUSE(e,50); cmd(60); R(1)=ERR(e,127); R(2)=ERR(e,100); R(3)=ERR(e,127); cmd(12);}
  cmd(120); cmd(122); cmd(121); cmd(123); cmd(123); cmd(120);
+ { int st,ph; for(st=0;st<8;st++) for(ph=0;ph<6;ph++){ MEM[27][0]=st; MEM[27][1]=40; MEM[27][2]=20; MEM[27][3]=ph; MEM[27][4]=117; MEM[27][5]=3599; MEM[27][6]=28; MEM[27][7]=255;
+   MEM[28][0]=7-st; MEM[28][1]=1; MEM[28][2]=1; MEM[28][3]=5-ph; MEM[28][4]=st==0?1:(st==1?200:(st==2?201:300)); MEM[28][5]=59; MEM[28][6]=1; R(5)=st==7?ERR(9,10):OK(100); cmd(60);} }
  fclose(DF); return 0;}
