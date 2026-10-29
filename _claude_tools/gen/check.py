@@ -55,7 +55,7 @@ for f in sorted(glob.glob(OUT+'/Frame/Basic/*.wcfg')):
     _strip=lambda t: re.sub(r'<GraphicsBase i:type="SwitchInfo">(?:(?!</GraphicsBase>).)*?gen:flood.*?</GraphicsBase>','',t,flags=re.S)
     only_banner=_os.path.exists(_src) and _strip(s)==_strip(open(_src,encoding='utf-8-sig').read().lstrip('﻿'))
     if only_banner: parts=[p for p in parts if 'gen:flood' in p]
-    orig=any(u in f for u in ('4a0ef609','d88cedee','b731d32a','5030937d','d80f1f3c','9c4fe661','83e44586','8484df36','234aad10','1e5e91ac'))   # B_4 «Ванночки», B_8 «Сервисный режим»: FStudio elements as they were (only actions/addresses patched)
+    orig=any(u in f for u in ('d88cedee','5030937d','d80f1f3c','9c4fe661','83e44586','8484df36','234aad10','1e5e91ac'))   # B_4 «Ванночки», B_8 «Сервисный режим»: FStudio elements as they were (only actions/addresses patched)
     for p in parts:
         if orig: cnt[kind(p)]+=1; continue
         k=kind(p); cnt[k]+=1

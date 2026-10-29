@@ -346,12 +346,19 @@ def lamp(win, X, Y, w, h, addr, reg, text, st0, st1, size=10, dev=DEV):
     x = font_size(x, min(fit(t, size, w, pad=4) for t in texts) if texts[0] else size)
     win.add(x, 'switch')
 
-def bath_cell(win, X, Y, w, h, n, size=11):
-    """bath n (1..17): colour by the bath state 3x30200+n-1 (states as in the window 'Ванночки'), text = number"""
+# bath state 3x30200+n: 0 пустая, 1 чистая, 2 почти пустая, 3 полная, 4 промывка, 5 штатив - (fill, legend)
+BATH_STATES = [('#FFC8C8C8', 'Пустая'), ('#FF9FE3F2', 'Чистая'), ('#FFFF9A9A', 'Мало'),
+               ('#FF9BE09B', 'Полная'), ('#FFC8B4F0', 'Промывка'), ('#FFFFE070', 'Штатив')]
+
+def bath_cell(win, X, Y, w, h, n, size=11, text=None):
+    """bath n (1..17): colour by the bath state 3x30200+n-1 (BATH_STATES), text = number"""
     x = set_pos(T_BATH, X, Y, w, h)
     x = graph(x, GR_RECT)
     x = dev_addr(x, (30200, RID_3X), (30200 + n - 1, RID_3X))
-    x = subst(x, '<Text/>', ['<Text>%d</Text>' % n] * 6)
+    for old in ['#FFC0C0C0', '#FF80FFFF', '#FFFF0000']:
+        x = subst(x, '<BackgroundFillColor>%s</BackgroundFillColor>' % old, ['<BackgroundFillColor>%s</BackgroundFillColor>' % BATH_STATES[['#FFC0C0C0', '#FF80FFFF', '#FFFF0000'].index(old)][0]])
+    x = subst(x, '<BackgroundFillColor>#FFFFFF00</BackgroundFillColor>', ['<BackgroundFillColor>%s</BackgroundFillColor>' % f for f, _ in BATH_STATES[3:]])
+    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc(text or str(n))] * 6)
     x = font_size(x, size)
     win.add(x, 'switch')
 
@@ -420,8 +427,9 @@ RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
 U_NREAG, U_NBATH = 2233, 2234      # counters written by the macro (pr_main.c.in U_NREAG / U_NBATH)
 
 def status_bar(w, y1, y2, h=23):
-    tw = lambda t: int(max(text_w(s, 10) for s in (t if isinstance(t, tuple) else (t,))))
-    lamps = lambda row: [(tw(t) + 6, lambda x, ww, a=a, r=r, t=t, s0=s0, s1=s1: lamp(w, x, Y, ww, h, a, r, t, s0, s1))
+    # the simulator draws ~15 % wider than text_w(): reserve that, lamp text 9 pt
+    tw = lambda t: int(1.15 * max(text_w(s, 9) for s in (t if isinstance(t, tuple) else (t,))))
+    lamps = lambda row: [(tw(t) + 6, lambda x, ww, a=a, r=r, t=t, s0=s0, s1=s1: lamp(w, x, Y, ww, h, a, r, t, s0, s1, size=9))
                          for t, a, r, s0, s1 in row]
     Y = y1
     spread([(46, lambda x, ww: static_text(w, x, Y, ww, h, 'Сушка', 11, align='Left')),
@@ -429,9 +437,9 @@ def status_bar(w, y1, y2, h=23):
             (22, lambda x, ww: static_text(w, x, Y, ww, h, '°C', 11, align='Left'))] + lamps(STATUS_ROW1))
     Y = y2
     spread(lamps(STATUS_ROW2) +
-           [(68, lambda x, ww: static_text(w, x, Y, ww, h, 'Ванночки', 11, align='Left')),
+           [(76, lambda x, ww: static_text(w, x, Y, ww, h, 'Ванночки', 11, align='Left')),
             (20, lambda x, ww: numdisp(w, x, Y, ww, h, UI + U_NBATH, RID_LW, LOCAL, digits=2, size=12, align='Left')),
-            (68, lambda x, ww: static_text(w, x, Y, ww, h, 'Реагенты', 11, align='Left')),
+            (76, lambda x, ww: static_text(w, x, Y, ww, h, 'Реагенты', 11, align='Left')),
             (16, lambda x, ww: numdisp(w, x, Y, ww, h, UI + U_NREAG, RID_LW, LOCAL, digits=1, size=12, align='Left')),
             (tw(SOUND_TEXTS) + 6, lambda x, ww: sound_toggle(w, x, Y, ww, h))])
 
@@ -439,7 +447,7 @@ SOUND_TEXTS = ('Звук вкл', 'Звук выкл')
 
 def sound_toggle(w, x, y, ww, h):
     """SRB10010 buzzer mute (0 = sound on, 1 = off; kept after power-off): lamp + transparent button that inverts it"""
-    lamp(w, x, y, ww, h, SRB_MUTE, RID_SRB, SOUND_TEXTS, L_OK, L_OFF, dev=LOCAL)
+    lamp(w, x, y, ww, h, SRB_MUTE, RID_SRB, SOUND_TEXTS, L_OK, L_OFF, size=9, dev=LOCAL)
     button(w, x, y, ww, h, '', [a_sysbit(SRB_MUTE, switch=True)], transparent=True)
 
 def bath_scheme(w, y):
@@ -1041,10 +1049,12 @@ def patch_main_menu():
 
 GEN_MARK = '<Comment>gen:status</Comment>'     # elements added by the generator (removed and re-added on every build)
 # FStudio-made elements of the main menu, found by their text -> new position (X, Y, W, H)
-MAIN_LAYOUT = {'Пользователь:': (5, 0, 80, 28), 'Главное меню': (232, 0, 86, 28),
+MAIN_LAYOUT = {'Пользователь:': (3, 0, 54, 28), 'Главное меню': (206, 0, 112, 28),
                'Выйти': (322, 2, 58, 25), 'Выключить': (384, 2, 91, 25),
                'Реагенты': (5, 31, 152, 92), 'Ванночки': (162, 31, 152, 92), 'Протоколы': (319, 31, 156, 92),
                'Анализ': (5, 126, 152, 92), 'Журнал': (162, 126, 152, 92), 'Сервисный режим': (319, 126, 156, 92)}
+
+MAIN_USER_LABEL = 'Польз.:'
 
 def elements(s):
     body = s[s.index('<Graphicses>') + 12: s.rindex('</Graphicses>')]
@@ -1065,6 +1075,7 @@ def main_menu_status(s):
     for i, e in enumerate(els):
         t = re.search(r'<(?:Text|LabelContent)>([^<&]+)', e)
         key = t.group(1).strip() if t else None
+        if key == MAIN_USER_LABEL: key = 'Пользователь:'     # renamed by an earlier build
         if key in MAIN_LAYOUT:
             assert key not in found, key
             found.add(key)
@@ -1072,7 +1083,9 @@ def main_menu_status(s):
             # a trailing line break ("Главное меню&#xD;\n") makes a 2-line label that does not fit the 28 px header
             els[i] = re.sub(r'(<LabelContent>[^<]*?)\s*(?:&#xD;\s*)+</LabelContent>', r'\1</LabelContent>', els[i])
             if key == 'Главное меню':
-                els[i] = font_size(els[i], 11)
+                els[i] = font_size(els[i], 12)
+            if key == 'Пользователь:':    # the full word did not fit the header in the simulator
+                els[i] = font_size(els[i].replace('Пользователь:', MAIN_USER_LABEL), 11)
             if key == 'Выйти':      # log out (SRB31) and go to the login window
                 els[i] = re.sub(r'<ActionList>.*?</ActionList>', lambda m: '<ActionList>%s%s</ActionList>' % (a_sysbit(31), a_window(WIN_LOGIN)), els[i], count=1, flags=re.S)
     assert found == set(MAIN_LAYOUT), set(MAIN_LAYOUT) - found
@@ -1080,7 +1093,7 @@ def main_menu_status(s):
     w.z = max(int(z) for z in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))) + 1
     w.cid = {'text': 300, 'numchar': 300, 'switch': 300, 'rect': 300}     # well away from FStudio's ComponentIds
     status_bar(w, 222, 248)
-    chardisp(w, 86, 3, 144, 24, 434, 30, 11, reg=RID_SRW, fill=False, bytes1=True)   # SRW434: current user name
+    chardisp(w, 58, 3, 146, 24, 434, 30, 11, reg=RID_SRW, fill=False, bytes1=True)   # SRW434: current user name
     added = [x.replace('<Comment/>', GEN_MARK, 1) for x in w.items]
     assert all(GEN_MARK in x for x in added)
     a, b = s.index('<Graphicses>') + 12, s.rindex('</Graphicses>')
@@ -1130,7 +1143,72 @@ def patch_reagent_windows():
         print('reagent window', pos, 'patched')
 
 # ---------------------------------------------------------------- B_4 «Ванночки» (FStudio-made): clean-up
-WIN_BATHS = '4a0ef609-066e-4556-ad67-54f50416fa9d'
+WIN_BATHS = '4a0ef609-066e-4556-ad67-54f50416fa9d'      # B_4 Ванночки (FStudio-made, now generated)
+WIN_MANIP = 'caf64584-0932-46a4-8d31-64774ee6a129'      # B_71 Манипулятор (FStudio-made)
+BATH_WINDOWS = ['7967f07a-bbed-4f17-bfc4-7b0ab221189c', 'f86d614f-d20f-4281-8d4c-6d3bb98b37db', '298dc2fc-8bd5-4489-a60e-362264d558b5',
+                '88d1f9bb-7bb5-4080-a16d-564c66ff68a6', '3edb9497-faaa-46dd-8afb-e96d5113ad62', '0b7cb409-a6de-4289-bb39-f40dd0730b88',
+                'e2f642da-a593-4a29-bec0-7b70870dca81', 'f0650c2d-1327-4c14-baae-1679251da848', '0d08b51b-13e7-4da5-acb0-bf11e31e7043',
+                '7157fa7a-0373-4a92-be1d-72e381229a50', '4792e0ea-1989-4211-a65d-e7631d91e3d0', 'ff2dbb2d-a05f-4601-b27c-c08e03bf576a',
+                '5ebbca0a-e093-41a2-90e0-e218c309fc25', 'c9731125-1cd5-405a-bdda-95210870a353', 'b9a1b18b-9234-4a46-9589-342b9d6686a5',
+                '8fc9a2b6-a2f0-4efe-a00b-d8f7ab8572de', '21e6e240-7de7-4195-b658-227ffda6610c']   # «Ванночка 1..17» (FStudio-made)
+L_FREE, L_TAKEN = ('#FFEDEDED', '#FF808080'), ('#FF2050C0', '#FFFFFFFF')
+
+def bath_legend(w, y):
+    """colour chips of the bath states"""
+    cw = 470 // len(BATH_STATES)
+    for i, (fill, t) in enumerate(BATH_STATES):
+        bg(w, 5 + i * cw + 1, y, cw - 2, 20, fill=fill, line='#FF909090')
+        static_text(w, 5 + i * cw + 1, y, cw - 2, 20, t, 10)
+
+def bath_tile(w, X, Y, cw, ch, n, actions, num_size=16):
+    """bath n: number on the state colour, reagent ID, strip «свободна / занята» (0x10+n), all of it one button"""
+    bath_cell(w, X, Y, cw, ch - 30, n, num_size)
+    bg(w, X, Y + ch - 30, cw, 16, fill='#FFFFFFFF', line='#FFB0B0B0')
+    static_text(w, X + 2, Y + ch - 30, 20, 16, 'ID', 10, align='Left')
+    numdisp(w, X + 20, Y + ch - 30, cw - 22, 16, 40200 + n - 1, RID_4X, digits=3, size=11, align='Left')
+    lamp(w, X, Y + ch - 14, cw, 14, 10 + n - 1, RID_0X, ('свободна', 'занята'), L_FREE, L_TAKEN, size=9)
+    button(w, X, Y, cw, ch, '', actions, transparent=True)
+
+def build_baths():
+    """B_4 «Ванночки»: 17 baths (tap = window «Ванночка N»), manipulator, colour legend"""
+    w = Win()
+    static_text(w, 5, 0, 200, 30, 'Ванночки', 16, align='Left')
+    button(w, 366, 0, 109, 30, 'Гл. меню', [a_window(WIN_MAIN)], 14)
+    cw, ch, gap = 76, 58, 2
+    for k in range(18):
+        X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (ch + 3)
+        if k < NBATH:
+            bath_tile(w, X, Y, cw, ch, k + 1, [a_window(BATH_WINDOWS[k])])
+        else:                       # manipulator: 0x40 (as the lamp of the FStudio-made window)
+            bg(w, X, Y, cw, ch - 14, fill='#FFDDE6F5')
+            static_text(w, X, Y + 4, cw, 18, 'Манипу-', 12)
+            static_text(w, X, Y + 22, cw, 18, 'лятор', 12)
+            lamp(w, X, Y + ch - 14, cw, 14, 0x40, RID_0X, ('свободен', 'занят'), L_FREE, L_TAKEN, size=9)
+            button(w, X, Y, cw, ch, '', [a_window(WIN_MANIP)], transparent=True)
+    bath_legend(w, 220)
+    static_text(w, 5, 244, 470, 26, 'Нажмите на ванночку — подробности', 11, align='Left')
+    return window_xml(WIN_BATHS, 4, 'Ванночки', w)
+
+def build_blocks():
+    """B_10 «Ванночки и блоки» (service): 17 baths, racks, dryer, washer; tap = object window B_82"""
+    w = Win()
+    static_text(w, 5, 0, 260, 30, 'Ванночки и блоки', 16, align='Left')
+    button(w, 366, 0, 109, 30, 'Назад', [a_window(WIN_SERV)], 14)
+    cw, ch, gap = 64, 58, 3
+    for k in range(21):
+        X, Y = 5 + (k % 7) * (cw + gap), 33 + (k // 7) * (ch + 3)
+        if k < NBATH:
+            bath_tile(w, X, Y, cw, ch, k + 1, obj_actions(k), num_size=15)
+            continue
+        name = ['Штатив 1', 'Штатив 2', 'Сушилка', 'Промывка'][k - NBATH]
+        bg(w, X, Y, cw, ch - 14 if k < 19 else ch, fill=['#FFFFF2B8', '#FFFFF2B8', '#FFFFD0C8', '#FFD0D8FF'][k - NBATH])
+        static_text(w, X, Y + 8, cw, 26, name, 12)
+        if k < 19:                  # 1x10020 / 1x10021: rack in place
+            lamp(w, X, Y + ch - 14, cw, 14, 10020 + k - NBATH, RID_1X, ('нет', 'на месте'), L_FREE, L_OK, size=9)
+        button(w, X, Y, cw, ch, '', obj_actions(k), transparent=True)
+    bath_legend(w, 220)
+    static_text(w, 5, 244, 470, 26, 'Нажмите на объект — координаты и манипулятор', 11, align='Left')
+    return window_xml(WIN_BLOCKS, 10, 'Ванночки блоки(Сервис)', w)
 
 def patch_baths():
     """the window held every element three times on top of each other (copy-paste): keep the topmost copy;
@@ -1208,12 +1286,12 @@ def add_flood_banner():
 
 if __name__ == '__main__':
     patch_reagent_windows()
-    patch_baths()
     patch_service_menu()
-    patch_blocks()
     patch_user_windows()
     patch_global_config()
     patch_control_menu()
     patch_devices()
     patch_connect()
+    for uid, fn in [(WIN_BATHS, build_baths), (WIN_BLOCKS, build_blocks)]:
+        open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, uid), 'w', encoding='utf-8', newline='').write(fn())
     add_flood_banner()
