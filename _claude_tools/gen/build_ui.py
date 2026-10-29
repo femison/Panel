@@ -335,6 +335,7 @@ def subst(x, old, new_list):
 
 def lamp(win, X, Y, w, h, addr, reg, text, st0, st1, size=10, dev=DEV):
     """bit indicator: state 0 = bit 0, state 1 = bit 1; st = (fill, text colour); text = one text or (text0, text1)"""
+    assert not (reg == RID_0X and dev == DEV and addr in COILS_NOT_IN_FIRMWARE), 'coil %d is not in the firmware (Modbus map)' % addr
     x = set_pos(T_LAMP, X, Y, w, h)
     x = graph(x, GR_RECT)
     x = dev_addr(x, (10033, RID_1X), (addr, reg, dev))
@@ -420,7 +421,7 @@ STATUS_ROW2 = [('Штатив 1', 10020, RID_1X, L_OFF, L_OK),       # 1x10020 �
                ('Промывка', 42, RID_0X, L_OK, L_BUSY)]         # 0x42 узел промывки занят
 # Coils marked "not implemented on the MCU" in the Modbus map: reading them fails and, merged into one request with
 # the neighbours, breaks the whole window ("Communication error"). Their elements are hidden until the firmware has them.
-COILS_NOT_IN_FIRMWARE = {41, 42, 100, 101, 102, 103, 104, 115, 116, 121, 122}
+COILS_NOT_IN_FIRMWARE = {40, 41, 42, 100, 101, 102, 103, 104, 115, 116, 121, 122}
 STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
 NBATH = 17
 RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
@@ -1160,32 +1161,37 @@ def bath_legend(w, y):
         bg(w, 5 + i * cw + 1, y, cw - 2, 20, fill=fill, line='#FF909090')
         static_text(w, 5 + i * cw + 1, y, cw - 2, 20, t, 10)
 
-def bath_tile(w, X, Y, cw, ch, n, actions, num_size=16):
-    """bath n: number on the state colour, reagent ID, strip «свободна / занята» (0x10+n), all of it one button"""
-    bath_cell(w, X, Y, cw, ch - 30, n, num_size)
-    bg(w, X, Y + ch - 30, cw, 16, fill='#FFFFFFFF', line='#FFB0B0B0')
-    static_text(w, X + 2, Y + ch - 30, 20, 16, 'ID', 10, align='Left')
-    numdisp(w, X + 20, Y + ch - 30, cw - 22, 16, 40200 + n - 1, RID_4X, digits=3, size=11, align='Left')
-    lamp(w, X, Y + ch - 14, cw, 14, 10 + n - 1, RID_0X, ('свободна', 'занята'), L_FREE, L_TAKEN, size=9)
-    button(w, X, Y, cw, ch, '', actions, transparent=True)
+TILE_H = 60              # bath tile: number 22 + ID 19 + busy 19
+
+def bath_tile(w, X, Y, cw, n, actions, num_size=14):
+    """bath n: number on the state colour, reagent ID (4x40200+n), strip «свободна / занята» (0x10+n), all one button"""
+    bath_cell(w, X, Y, cw, 22, n, num_size)
+    bg(w, X, Y + 22, cw, 19, fill='#FFFFFFFF', line='#FFB0B0B0')
+    static_text(w, X + 2, Y + 22, 22, 19, 'ID', 10, align='Left')
+    numdisp(w, X + 24, Y + 22, cw - 26, 19, 40200 + n - 1, RID_4X, digits=3, size=11, align='Left')
+    lamp(w, X, Y + 41, cw, 19, 10 + n - 1, RID_0X, ('свободна', 'занята'), L_FREE, L_TAKEN, size=9)
+    button(w, X, Y, cw, TILE_H, '', actions, transparent=True)
+
+def name_tile(w, X, Y, cw, lines, fill, actions, size=11):
+    """plain tile with 1-2 lines of text, one button"""
+    bg(w, X, Y, cw, TILE_H, fill=fill)
+    for i, t in enumerate(lines):
+        static_text(w, X, Y + (TILE_H - 20 * len(lines)) // 2 + 20 * i, cw, 20, t, size)
+    button(w, X, Y, cw, TILE_H, '', actions, transparent=True)
 
 def build_baths():
     """B_4 «Ванночки»: 17 baths (tap = window «Ванночка N»), manipulator, colour legend"""
     w = Win()
     static_text(w, 5, 0, 200, 30, 'Ванночки', 16, align='Left')
     button(w, 366, 0, 109, 30, 'Гл. меню', [a_window(WIN_MAIN)], 14)
-    cw, ch, gap = 76, 58, 2
+    cw, gap = 76, 2
     for k in range(18):
-        X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (ch + 3)
+        X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (TILE_H + 1)
         if k < NBATH:
-            bath_tile(w, X, Y, cw, ch, k + 1, [a_window(BATH_WINDOWS[k])])
-        else:                       # manipulator: 0x40 (as the lamp of the FStudio-made window)
-            bg(w, X, Y, cw, ch - 14, fill='#FFDDE6F5')
-            static_text(w, X, Y + 4, cw, 18, 'Манипу-', 12)
-            static_text(w, X, Y + 22, cw, 18, 'лятор', 12)
-            lamp(w, X, Y + ch - 14, cw, 14, 0x40, RID_0X, ('свободен', 'занят'), L_FREE, L_TAKEN, size=9)
-            button(w, X, Y, cw, ch, '', [a_window(WIN_MANIP)], transparent=True)
-    bath_legend(w, 220)
+            bath_tile(w, X, Y, cw, k + 1, [a_window(BATH_WINDOWS[k])])
+        else:                       # «манипулятор занят» 0x40 is not in the firmware (Modbus map) - no lamp
+            name_tile(w, X, Y, cw, ['Манипу-', 'лятор'], '#FFDDE6F5', [a_window(WIN_MANIP)], 12)
+    bath_legend(w, 218)
     static_text(w, 5, 244, 470, 26, 'Нажмите на ванночку — подробности', 11, align='Left')
     return window_xml(WIN_BATHS, 4, 'Ванночки', w)
 
@@ -1194,19 +1200,20 @@ def build_blocks():
     w = Win()
     static_text(w, 5, 0, 260, 30, 'Ванночки и блоки', 16, align='Left')
     button(w, 366, 0, 109, 30, 'Назад', [a_window(WIN_SERV)], 14)
-    cw, ch, gap = 64, 58, 3
+    cw, gap = 64, 3
     for k in range(21):
-        X, Y = 5 + (k % 7) * (cw + gap), 33 + (k // 7) * (ch + 3)
+        X, Y = 5 + (k % 7) * (cw + gap), 33 + (k // 7) * (TILE_H + 1)
         if k < NBATH:
-            bath_tile(w, X, Y, cw, ch, k + 1, obj_actions(k), num_size=15)
-            continue
-        name = ['Штатив 1', 'Штатив 2', 'Сушилка', 'Промывка'][k - NBATH]
-        bg(w, X, Y, cw, ch - 14 if k < 19 else ch, fill=['#FFFFF2B8', '#FFFFF2B8', '#FFFFD0C8', '#FFD0D8FF'][k - NBATH])
-        static_text(w, X, Y + 8, cw, 26, name, 12)
-        if k < 19:                  # 1x10020 / 1x10021: rack in place
-            lamp(w, X, Y + ch - 14, cw, 14, 10020 + k - NBATH, RID_1X, ('нет', 'на месте'), L_FREE, L_OK, size=9)
-        button(w, X, Y, cw, ch, '', obj_actions(k), transparent=True)
-    bath_legend(w, 220)
+            bath_tile(w, X, Y, cw, k + 1, obj_actions(k))
+        elif k < 19:                # rack: 1x10020 / 1x10021 «на месте»
+            bg(w, X, Y, cw, 41, fill='#FFFFF2B8')
+            static_text(w, X, Y + 1, cw, 20, 'Штатив', 11)
+            static_text(w, X, Y + 20, cw, 20, str(k - 16), 12)
+            lamp(w, X, Y + 41, cw, 19, 10020 + k - NBATH, RID_1X, ('нет', 'на месте'), L_FREE, L_OK, size=9)
+            button(w, X, Y, cw, TILE_H, '', obj_actions(k), transparent=True)
+        else:
+            name_tile(w, X, Y, cw, [['Сушилка'], ['Промыв-', 'ка']][k - 19], ['#FFFFD0C8', '#FFD0D8FF'][k - 19], obj_actions(k), 11)
+    bath_legend(w, 218)
     static_text(w, 5, 244, 470, 26, 'Нажмите на объект — координаты и манипулятор', 11, align='Left')
     return window_xml(WIN_BLOCKS, 10, 'Ванночки блоки(Сервис)', w)
 
