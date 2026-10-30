@@ -1176,15 +1176,21 @@ def bath_legend(w, y):
         static_text(w, 5 + i * cw + 1, y, cw - 2, 20, t, 10)
 
 TILE_H = 60              # bath tile: number 22 + ID 19 + busy 19
+TILE_HL = 71             # with the liquid sensor (B_4): number 20 + ID 17 + busy 17 + liquid 17
+L_DRY, L_WET = ('#FFEDEDED', '#FF808080'), ('#FFCCE6FF', '#FF0050A0')
 
-def bath_tile(w, X, Y, cw, n, actions, num_size=14):
-    """bath n: number on the state colour, reagent ID (4x40200+n), strip «свободна / занята» (0x10+n), all one button"""
-    bath_cell(w, X, Y, cw, 22, n, num_size)
-    bg(w, X, Y + 22, cw, 19, fill='#FFFFFFFF', line='#FFB0B0B0')
-    static_text(w, X + 2, Y + 22, 22, 19, 'ID', 10, align='Left')
-    numdisp(w, X + 24, Y + 22, cw - 26, 19, 40200 + n - 1, RID_4X, digits=3, size=11, align='Left')
-    lamp(w, X, Y + 41, cw, 19, 10 + n - 1, RID_0X, ('свободна', 'занята'), L_FREE, L_TAKEN, size=9)
-    button(w, X, Y, cw, TILE_H, '', actions, transparent=True)
+def bath_tile(w, X, Y, cw, n, actions, num_size=14, liquid=False):
+    """bath n: number on the state colour, reagent ID (4x40200+n), strip «свободна / занята» (0x10+n),
+    liquid: strip «нет жидк. / жидкость» (1x10040+n, датчик наличия жидкости); all one button"""
+    r0, r = (20, 17) if liquid else (22, 19)
+    bath_cell(w, X, Y, cw, r0, n, num_size)
+    bg(w, X, Y + r0, cw, r, fill='#FFFFFFFF', line='#FFB0B0B0')
+    static_text(w, X + 2, Y + r0, 22, r, 'ID', 10, align='Left')
+    numdisp(w, X + 24, Y + r0, cw - 26, r, 40200 + n - 1, RID_4X, digits=3, size=11, align='Left')
+    lamp(w, X, Y + r0 + r, cw, r, 10 + n - 1, RID_0X, ('свободна', 'занята'), L_FREE, L_TAKEN, size=9)
+    if liquid:
+        lamp(w, X, Y + r0 + 2 * r, cw, r, 10040 + n - 1, RID_1X, ('нет жидк.', 'жидкость'), L_DRY, L_WET, size=9)
+    button(w, X, Y, cw, r0 + (3 if liquid else 2) * r, '', actions, transparent=True)
 
 def name_tile(w, X, Y, cw, lines, fill, actions, size=11):
     """plain tile with 1-2 lines of text, one button"""
@@ -1194,19 +1200,21 @@ def name_tile(w, X, Y, cw, lines, fill, actions, size=11):
     button(w, X, Y, cw, TILE_H, '', actions, transparent=True)
 
 def build_baths():
-    """B_4 «Ванночки»: 17 baths (tap = window «Ванночка N»), manipulator, colour legend"""
+    """B_4 «Ванночки»: 17 baths with the liquid sensors (tap = window «Ванночка N»), manipulator, colour legend"""
     w = Win()
     static_text(w, 5, 0, 200, 30, 'Ванночки', 16, align='Left')
     button(w, 366, 0, 109, 30, 'Гл. меню', [a_window(WIN_MAIN)], 14)
     cw, gap = 76, 2
     for k in range(18):
-        X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (TILE_H + 1)
+        X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (TILE_HL + 1)
         if k < NBATH:
-            bath_tile(w, X, Y, cw, k + 1, [a_window(BATH_WINDOWS[k])])
+            bath_tile(w, X, Y, cw, k + 1, [a_window(BATH_WINDOWS[k])], liquid=True)
         else:                       # «манипулятор занят» 0x40 is not in the firmware (Modbus map) - no lamp
-            name_tile(w, X, Y, cw, ['Манипу-', 'лятор'], '#FFDDE6F5', [a_window(WIN_MANIP)], 12)
-    bath_legend(w, 218)
-    static_text(w, 5, 244, 470, 26, 'Нажмите на ванночку — подробности', 11, align='Left')
+            bg(w, X, Y, cw, TILE_HL, fill='#FFDDE6F5')
+            for i, t in enumerate(['Манипу-', 'лятор']):
+                static_text(w, X, Y + (TILE_HL - 40) // 2 + 20 * i, cw, 20, t, 12)
+            button(w, X, Y, cw, TILE_HL, '', [a_window(WIN_MANIP)], transparent=True)
+    bath_legend(w, 33 + 3 * (TILE_HL + 1) + 2)      # no hint line: the tiles are taller
     return window_xml(WIN_BATHS, 4, 'Ванночки', w)
 
 def build_blocks():
@@ -1271,11 +1279,10 @@ def flood_banner(X=0, Y=105, w=480, h=56):
     x = graph(x, GR_RECT)
     x = dev_addr(x, (10033, RID_1X), (FLOOD_BIT, RID_1X, DEV))
     # both states the same (a transparent state 0 left the bar without fill; the display condition hides it):
-    # red text on a light yellow plate with a red border
-    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFFFF4C0</BackgroundFillColor>'])
-    x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFFFF4C0</BackgroundFillColor>'])
-    x = x.replace('<BorderColor>#00000000</BorderColor>', '<BorderColor>#FFD00000</BorderColor>')
-    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFD00000</FontColor>', '<FontColor>#FFD00000</FontColor>'])
+    # white text on a red plate, no border (the look of e2370a6 the user chose; 14dd6dc had a red border)
+    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
+    x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
+    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFFFFFFF</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
     x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')] * 2)
     x = font_size(x, 26)
     x = subst(x, '<Settings><ConditionControl/></Settings>', [flood_cond()])
@@ -1328,7 +1335,18 @@ def add_flood_banner():
         n += 1
     print('flood banner: %d pages' % n)
 
+WIN_LIQUID = '47eb659b-9ccf-42d0-8703-d86952fa98bb'    # «Датчики наличия жидкости» (Сервис -> Датчики), FStudio-made
+
+def patch_liquid_sensors():
+    """bath 2 lamp read coil 0x10041 (not in the device -> Communication error) instead of input 1x10041; idempotent"""
+    src = '%s/Frame/Basic/%s.wcfg' % (SRC, WIN_LIQUID)
+    s = open(src, encoding='utf-8-sig').read()
+    s = s.replace('<MainAddress>10041</MainAddress><RegisterId>0</RegisterId>', '<MainAddress>10041</MainAddress><RegisterId>%d</RegisterId>' % RID_1X)
+    assert '<MainAddress>10041</MainAddress><RegisterId>%d</RegisterId>' % RID_1X in s
+    open('%s/HMI/Frame/Basic/%s.wcfg' % (OUT, WIN_LIQUID), 'w', encoding='utf-8', newline='').write(s)
+
 if __name__ == '__main__':
+    patch_liquid_sensors()
     patch_reagent_windows()
     patch_service_menu()
     patch_user_windows()
