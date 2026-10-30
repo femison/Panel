@@ -1293,6 +1293,7 @@ def flood_cond():
             '</EffectiveCondition><EffectiveType>Condition</EffectiveType></ConditionControl></Settings>') % addr
     return cond
 
+FLOOD_MUTE_BUTTON = False  # off: with the button (0c6b3d1) the panel went into a reboot loop (30.10), cause not found
 SRB_ALARM_OFF = 15         # SRB15 = 1: the panel stops the alarm buzzer (SysRegs.CFG)
 
 def flood_mute_button(X=140, Y=165, w=200, h=40):
@@ -1319,7 +1320,7 @@ def add_flood_banner():
         z = max([int(v) for v in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))] or [0]) + 1
         cid = max([int(v) for v in re.findall(r'<ComponentId>(\d+)</ComponentId>', ''.join(els))] or [0]) + 1
         new = ''
-        for i, x in enumerate((flood_banner(), flood_mute_button())):
+        for i, x in enumerate((flood_banner(),) + ((flood_mute_button(),) if FLOOD_MUTE_BUTTON else ())):
             x = re.sub(r'<ZIndex>\d+</ZIndex>', '<ZIndex>%d</ZIndex>' % (z + i), x, count=1)
             x = re.sub(r'<ComponentId>\d+</ComponentId>', '<ComponentId>%d</ComponentId>' % (cid + i), x, count=1)
             new += fresh_ids(x)
