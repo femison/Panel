@@ -1270,10 +1270,12 @@ def flood_banner(X=0, Y=105, w=480, h=56):
     x = set_pos(T_LAMP, X, Y, w, h)
     x = graph(x, GR_RECT)
     x = dev_addr(x, (10033, RID_1X), (FLOOD_BIT, RID_1X, DEV))
-    # both states red: a transparent state 0 left the bar without fill on the panel (the display condition hides it)
-    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
-    x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
-    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFFFFFFF</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
+    # both states the same (a transparent state 0 left the bar without fill; the display condition hides it):
+    # red text on a light yellow plate with a red border
+    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFFFF4C0</BackgroundFillColor>'])
+    x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFFFF4C0</BackgroundFillColor>'])
+    x = x.replace('<BorderColor>#00000000</BorderColor>', '<BorderColor>#FFD00000</BorderColor>')
+    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFD00000</FontColor>', '<FontColor>#FFD00000</FontColor>'])
     x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')] * 2)
     x = font_size(x, 26)
     addr = ('<Address><CharInputAddressLength/><DataType>UInt16</DataType><Raw><AddressWidth>Bit</AddressWidth><DeviceId>%s</DeviceId>'
