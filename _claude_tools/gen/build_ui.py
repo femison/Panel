@@ -1266,14 +1266,15 @@ FLOOD_BIT = 10030          # 1x10030 протечка в прибор (1 = во�
 
 def flood_banner(X=0, Y=105, w=480, h=56):
     """red bar «ЗАТОПЛЕНИЕ ПРИБОРА!» above all elements of a window; shown only while the flood bit is 1
-    (display condition bit logic; the off state is transparent too, in case the condition is not applied)"""
+    (display condition bit logic)"""
     x = set_pos(T_LAMP, X, Y, w, h)
     x = graph(x, GR_RECT)
     x = dev_addr(x, (10033, RID_1X), (FLOOD_BIT, RID_1X, DEV))
-    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#00FFFFFF</BackgroundFillColor>'])
+    # both states red: a transparent state 0 left the bar without fill on the panel (the display condition hides it)
+    x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
     x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
-    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#00000000</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
-    x = subst(x, '<Text/>', ['<Text/>', '<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')])
+    x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFFFFFFF</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
+    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')] * 2)
     x = font_size(x, 26)
     addr = ('<Address><CharInputAddressLength/><DataType>UInt16</DataType><Raw><AddressWidth>Bit</AddressWidth><DeviceId>%s</DeviceId>'
             '<MainAddress>%d</MainAddress><RegisterId>%d</RegisterId><StationNo>1</StationNo><NewSubAddressIndexType>Constant</NewSubAddressIndexType>'
