@@ -1278,6 +1278,11 @@ def flood_banner(X=0, Y=105, w=480, h=56):
     x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFD00000</FontColor>', '<FontColor>#FFD00000</FontColor>'])
     x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')] * 2)
     x = font_size(x, 26)
+    x = subst(x, '<Settings><ConditionControl/></Settings>', [flood_cond()])
+    return x.replace('<Comment/>', FLOOD_MARK, 1)
+
+def flood_cond():
+    """display condition: the flood bit is On"""
     addr = ('<Address><CharInputAddressLength/><DataType>UInt16</DataType><Raw><AddressWidth>Bit</AddressWidth><DeviceId>%s</DeviceId>'
             '<MainAddress>%d</MainAddress><RegisterId>%d</RegisterId><StationNo>1</StationNo><NewSubAddressIndexType>Constant</NewSubAddressIndexType>'
             '<Version>4</Version><Length>1</Length></Raw><RecipeAddress/><RecipePath/><Speed>Normal</Speed><UnionKey/><AddressLength>1</AddressLength>'
@@ -1286,7 +1291,18 @@ def flood_banner(X=0, Y=105, w=480, h=56):
             '<LogicConditionItems><LogicConditionItem><BitLogic>%s<BitStatus>On</BitStatus></BitLogic><LogicCondition>Bit</LogicCondition>'
             '</LogicConditionItem></LogicConditionItems></LogicControlCondition>'
             '</EffectiveCondition><EffectiveType>Condition</EffectiveType></ConditionControl></Settings>') % addr
-    x = subst(x, '<Settings><ConditionControl/></Settings>', [cond])
+    return cond
+
+SRB_ALARM_OFF = 15         # SRB15 = 1: the panel stops the alarm buzzer (SysRegs.CFG)
+
+def flood_mute_button(X=140, Y=165, w=200, h=40):
+    """«Выключить звук» under the flood bar, shown with it: SRB15 := 1 (the alarm buzzer of the flood alarm stops)"""
+    x = set_pos(T_BTN, X, Y, w, h)
+    x = x.replace('<Text>Старт</Text>', '<Text>%s</Text>' % esc('Выключить звук'))
+    x = font_size(x, fit('Выключить звук', 14, w))
+    x = x.replace('<IconKey>Icon.FlexemStudio.WordSetup</IconKey>', '<IconKey>Icon.FlexemStudio.FunKey</IconKey>')
+    x = re.sub(r'<ActionList>.*?</ActionList>', '<ActionList>%s</ActionList>' % a_sysbit(SRB_ALARM_OFF), x, flags=re.S)
+    x = subst(x, '<Settings><ConditionControl/></Settings>', [flood_cond()])
     return x.replace('<Comment/>', FLOOD_MARK, 1)
 
 def add_flood_banner():
@@ -1302,9 +1318,12 @@ def add_flood_banner():
         els = [e for e in elements(s) if FLOOD_MARK not in e]
         z = max([int(v) for v in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))] or [0]) + 1
         cid = max([int(v) for v in re.findall(r'<ComponentId>(\d+)</ComponentId>', ''.join(els))] or [0]) + 1
-        x = re.sub(r'<ZIndex>\d+</ZIndex>', '<ZIndex>%d</ZIndex>' % z, flood_banner(), count=1)
-        x = re.sub(r'<ComponentId>\d+</ComponentId>', '<ComponentId>%d</ComponentId>' % cid, x, count=1)
-        open(out, 'w', encoding='utf-8', newline='').write(s[:a] + ''.join(els) + fresh_ids(x) + s[b:])
+        new = ''
+        for i, x in enumerate((flood_banner(), flood_mute_button())):
+            x = re.sub(r'<ZIndex>\d+</ZIndex>', '<ZIndex>%d</ZIndex>' % (z + i), x, count=1)
+            x = re.sub(r'<ComponentId>\d+</ComponentId>', '<ComponentId>%d</ComponentId>' % (cid + i), x, count=1)
+            new += fresh_ids(x)
+        open(out, 'w', encoding='utf-8', newline='').write(s[:a] + ''.join(els) + new + s[b:])
         n += 1
     print('flood banner: %d pages' % n)
 
