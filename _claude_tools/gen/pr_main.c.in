@@ -195,6 +195,7 @@
 #define R_CR  10   /* 4x41081 rack for cancel                      */
 #define R_CC  11   /* 4x41082 PROTOCOL_CANCEL                      */
 #define NREG  12
+#define RACK_ID(r) (r)   /* rack number in 4x41071 / 41081: rack 1 = 0, rack 2 = 1 (user, 03.11; the map says 1-2) */
 #define CS_NONE 0
 #define CS_SENT 1
 #define CS_RUN  2
@@ -1111,9 +1112,9 @@ static void an_status_msg(int r)       /* line 3 on refresh: error / resume / ca
     u16 v = an_v(r);
     int n;
     ln_clear();
-    if (g_cv[R_CR] == r + 1 && (cs_busy(g_cv[R_CC]) || (cs_state(g_cv[R_CC]) == CS_ERR && an_busy(r)))) {
+    if (g_cv[R_CR] == RACK_ID(r) && (cs_busy(g_cv[R_CC]) || (cs_state(g_cv[R_CC]) == CS_ERR && an_busy(r)))) {
         if (cs_busy(g_cv[R_CC])) { ln_s(S_A_CANCEL); ln_s(S_A_RETURN); } else ln_cerr(cs_err(g_cv[R_CC]));
-    } else if (g_cv[R_RR] == r + 1 && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
+    } else if (g_cv[R_RR] == RACK_ID(r) && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
         ln_cerr(cs_err(g_cv[R_RC]));
     } else if (rs_ok() && rs(r, 0) == RS_PAUSE) {
         ln_cerr(rs(r, 6));                    /* reason of the pause (3x30306) */
@@ -1234,7 +1235,7 @@ static void an_abort(int r)          /* confirmed in B_78 */
 {
     if (!an_running(r)) { an_rmsg(r, S_A_M_NOTRUN); return; }
     if (cs_busy(g_cv[R_CC])) { an_rmsg(r, S_A_M_CBUSY); return; }
-    cmd_send(R_CR, r + 1, R_CC);
+    cmd_send(R_CR, RACK_ID(r), R_CC);
     ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_ABORT); log_line();
     an_rmsg(r, S_A_M_ABORTED);
 }
@@ -1243,7 +1244,7 @@ static void an_resume(int r)
 {
     if (!an_paused(r)) { an_rmsg(r, S_A_M_NOPAUSE); return; }
     if (cs_busy(g_cv[R_RC])) { an_rmsg(r, S_A_M_CBUSY); return; }
-    cmd_send(R_RR, r + 1, R_RC);
+    cmd_send(R_RR, RACK_ID(r), R_RC);
     ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_RESUME); log_line();
     an_rmsg(r, S_A_M_RESUMED);
 }
