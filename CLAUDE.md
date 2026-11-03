@@ -21,7 +21,9 @@ y 392–480) копируются на каждую полноэкранную �
 регистрирует B_85 в out/fs2.s3db). Порядок: limits7 → install → status7 → install (полосы тревог на новой странице). Карта регистров — от 03.11 (`docs/Карта Modbus.xlsx`).
 Макросы (pr_main.c.in) без окон: `cd _claude_tools/gen; py -c "import build_ui; build_ui.build_macros()"` (out/ очистить),
 затем `py test/run_tests.py` и install.py. Номер штатива в 4x41071/41081 — 0 и 1 (RACK_ID, по словам пользователя 03.11;
-в карте «1–2»). Логотип загрузки 320×212 по центру (448×289 давал на панели ошибку LogoTooBig).
+в карте «1–2»). Логотип загрузки ВЫКЛЮЧЕН (Startup.sscfg IsEnabled/IsSplashScreenEnabled = false): загрузчик панели (runtime h500s floader:
+«Bmp Pic too Big», «logo size not match») проверяет BMP логотипа размером во весь экран 800×480, уменьшение картинки
+не помогает. Панель — OEM-A8TS-HSSN-S-070, в списке моделей FStudio её нет; в проекте выбран FE4070 (FR7, 800×480).
 В 889a3e9 пропал `BitsBrokeInterval = 0` у ONI K800 (ConnectInfo.cfg) и стартовым окном стало главное меню.
 
 ## Рабочий цикл
