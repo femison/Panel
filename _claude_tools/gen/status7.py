@@ -3,7 +3,10 @@
 - every full-size page B_* gets the two status rows of the main menu (its elements marked gen:status, y 392..480);
   the page content is squeezed vertically into y 0..390 once (Y, Height, MinHeight x K, font sizes x KF);
 - «ЗАТОПЛЕНИЕ ПРИБОРА!» (1x10030) and «НАЖАТА КНОПКА АВАРИИ!» (1x10061) are no longer bars in the middle of the
-  page: a red strip over the status rows (flood above the emergency one), shown only while the bit is On.
+  page: a red strip over the status rows (flood above the emergency one) = a red picture + a white static text, both
+  with the FStudio visibility condition «bit On» (VisibilityType Condition, as the system windows 56aeda9c / 2a95a05f).
+  An indicator is not used: without a condition it is always drawn, and the display condition (ConditionControl) only
+  greys it out (the grey block over the status rows on the panel, 03.11).
 The source is the project itself (HMI/); the result goes to out/ (cleared first), install.py copies it.
 build.py must NOT be run: it still makes 480x272 windows. Idempotent: a page with gen:status is not squeezed again."""
 import os, re, sys, glob, shutil, uuid
@@ -17,7 +20,6 @@ STATUS_MARK, FLOOD_MARK = '<Comment>gen:status</Comment>', '<Comment>gen:flood</
 TOP = 390                     # page content goes into y 0..TOP
 K, KF = TOP / 480, 0.85       # vertical scale, font scale
 STRIP = (0, 392, 800, 88)     # the alarm strip covers both status rows
-GR_RECT = 'b8ec661f-fe1e-413e-bdc9-0b01d9933b20'   # background.fsvg (rectangle) from the graphics library
 SYSTEM = {'User privilege', 'Import Recipe', 'Export Recipe', 'Export Project'}   # FStudio pages: alarm strip only
 
 def elements(s):
@@ -32,36 +34,64 @@ def scale(p):
     p = re.sub(r'<(Y|Height|MinHeight)>([\d.]+)</\1>', lambda m: '<%s>%s</%s>' % (m.group(1), num(float(m.group(2)) * K), m.group(1)), p)
     return re.sub(r'<FontSize>(\d+)</FontSize>', lambda m: '<FontSize>%d</FontSize>' % max(8, round(int(m.group(1)) * KF)), p)
 
-def place(p, X, Y, w, h, font):
-    p = re.sub(r'<Height>[\d.]+</Height>', '<Height>%d</Height>' % h, p, count=1)
-    p = re.sub(r'<MinHeight>[\d.]+</MinHeight>', '<MinHeight>%d</MinHeight>' % min(h, 10), p, count=1)
-    p = re.sub(r'<Width>[\d.]+</Width>', '<Width>%d</Width>' % w, p, count=1)
-    p = re.sub(r'<X>[\d.]+</X>', '', p, count=1)          # X 0 is omitted by FStudio
-    p = re.sub(r'<Y>[\d.]+</Y>', '<Y>%d</Y>' % Y, p, count=1)
-    # red plate, white text in every state: the graphic «еуыеoo» set in FStudio is empty (no plate at all);
-    # background.fsvg takes the fill colour of the state, as the bath tiles
-    p = re.sub(r'<Id>[0-9a-f-]{36}</Id><UseGraph>true', '<Id>%s</Id><UseGraph>true' % GR_RECT, p, count=1)
-    p = re.sub(r'<BackgroundFillColor>[^<]*</BackgroundFillColor>', '<BackgroundFillColor>#FFD00000</BackgroundFillColor>', p)
-    p = re.sub(r'<FontColor>[^<]*</FontColor>', '<FontColor>#FFFFFFFF</FontColor>', p)
-    return re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>%d</FontSize>' % font, p)
-
 def fresh(p, z, cid):
     p = re.sub(r'<UniqueId>[^<]*</UniqueId>', lambda m: '<UniqueId>%s</UniqueId>' % uuid.uuid4(), p)
     p = re.sub(r'<Id>([0-9a-f-]{36})</Id>(?!<UseGraph>)', lambda m: '<Id>%s</Id>' % uuid.uuid4(), p)   # graphic refs stay
     p = re.sub(r'<ZIndex>\d+</ZIndex>', '<ZIndex>%d</ZIndex>' % z, p, count=1)
     return re.sub(r'<ComponentId>\d+</ComponentId>', '<ComponentId>%d</ComponentId>' % cid, p, count=1)
 
-def bit(p):
-    m = re.search(r'<MainAddress>(\d+)</MainAddress><RegisterId>1</RegisterId>', p)
-    return int(m.group(1)) if m else None
+PIC_SRC = '04ed0362-b3f6-4dc6-bfa2-38f1e2205d2b'     # «User privilege»: a StaticPictureInfo of FStudio
+VIS_SRC = '56aeda9c-79ca-4d1d-993a-49684b69f3ec'     # system window: a static text with a visibility condition
+DEV = '65122c5a-7855-4da2-acc8-82a32b927da7'          # ONI K800
+
+def visible_if(bit):
+    """VisibilityInfo + VisibilityType: shown while 1x<bit> is On (the system windows use the same with SRB213)"""
+    s = open(os.path.join(SRC, VIS_SRC + '.wcfg'), encoding='utf-8-sig').read()
+    v = re.search(r'<VisibilityInfo><ConditionCollection><GraphicsVisibilityConditionInfo>.*?<VisibilityType>Condition</VisibilityType>', s, re.S).group(0)
+    addr = ('<BitAddressInfo><Abbreviation>1X%d</Abbreviation><AddressLabelIsVisible>true</AddressLabelIsVisible><DataTypeIsVisible>true</DataTypeIsVisible>'
+            '<DeviceAndAbbreviation>Device2:[МестныеCOM4:ONI K800]:1X%d</DeviceAndAbbreviation><DeviceId>%s</DeviceId><Id>%s</Id>'
+            '<MainAddress>%d</MainAddress><RegisterId>1</RegisterId><SpeedIsVisible>true</SpeedIsVisible><StationNO>1</StationNO>'
+            '<SysRegIsEnabled>true</SysRegIsEnabled><SysRegIsVisible>true</SysRegIsVisible><UseAddressReferenceIsVisible>true</UseAddressReferenceIsVisible>'
+            '<UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCount>1</WordCount><WordCountIsVisible>true</WordCountIsVisible>'
+            '<Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></BitAddressInfo>') % (bit, bit, DEV, uuid.uuid4(), bit)
+    return re.sub(r'<BitAddressInfo>.*?</BitAddressInfo>', lambda m: addr, v, count=1, flags=re.S)
+
+def red_png(w, h):
+    import base64, io
+    from PIL import Image
+    b = io.BytesIO(); Image.new('RGB', (w, h), (208, 0, 0)).save(b, 'PNG')
+    return base64.b64encode(b.getvalue()).decode()
+
+def strip_pos(p):
+    X, Y, w, h = STRIP
+    return re.sub(r'<Position><Height>.*?</Position>', '<Position><Height>%d</Height><MaxHeight>INF</MaxHeight><MaxWidth>INF</MaxWidth>'
+                  '<MinHeight>10</MinHeight><MinWidth>10</MinWidth><Width>%d</Width><Y>%d</Y></Position>' % (h, w, Y), p, count=1)
+
+def alarm_strip(bit, text, label):
+    """red picture + white text over the status rows, both visible only while 1x<bit> is On"""
+    s = open(os.path.join(SRC, PIC_SRC + '.wcfg'), encoding='utf-8-sig').read()
+    pic = [p for p in elements(s)[1] if p.startswith('<GraphicsBase i:type="StaticPictureInfo"')][0]
+    pic = pic[:pic.index('</GraphicsBase>') + 15]
+    pic = re.sub(r'<DisplaySetting>.*?</DisplaySetting>', lambda m: '<DisplaySetting>%s</DisplaySetting>' % visible_if(bit), pic, count=1, flags=re.S)
+    pic = re.sub(r'<ImageData>[^<]*</ImageData>', '<ImageData>%s</ImageData>' % red_png(STRIP[2], STRIP[3]), pic)
+    pic = strip_pos(pic).replace('<Comment/>', FLOOD_MARK, 1)
+    t = label[:label.index('</GraphicsBase>') + 15] if '</GraphicsBase>' in label else label
+    t = re.sub(r'<DisplaySettingInfo>.*?</DisplaySettingInfo>', lambda m: '<DisplaySettingInfo>%s</DisplaySettingInfo>' % visible_if(bit), t, count=1, flags=re.S)
+    t = re.sub(r'<Comment>[^<]*</Comment>|<Comment/>', FLOOD_MARK, t, count=1)
+    t = re.sub(r'<LabelContent>[^<]*</LabelContent>', '<LabelContent>%s</LabelContent>' % text, t)
+    t = re.sub(r'<FontColor>[^<]*</FontColor>', '<FontColor>#FFFFFFFF</FontColor>', t)
+    t = re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>36</FontSize>', t)
+    t = re.sub(r'<Alignment>\w+</Alignment>', '<Alignment>Center</Alignment>', t)
+    t = re.sub(r'<LeftRightPosition>\w+</LeftRightPosition>', '<LeftRightPosition>Center</LeftRightPosition>', t)
+    return [pic, strip_pos(t)]
 
 main = open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read()
 _, mels, _ = elements(main)
 STATUS = [p for p in mels if STATUS_MARK in p]
-alarm = {bit(p): p for p in mels if FLOOD_MARK in p}
-assert STATUS and 10030 in alarm and 10061 in alarm, (len(STATUS), list(alarm))
-# emergency first (lower), flood on top of it
-STRIPS = [place(alarm[a], *STRIP, 36) for a in (10061, 10030)]
+assert STATUS, 'no gen:status elements in the main menu' 
+# emergency first (lower), flood on top of it; the static text «Сушка» of the status rows is the text template
+_label = [p for p in STATUS if '<LabelContent>Сушка</LabelContent>' in p][0]
+STRIPS = alarm_strip(10061, 'НАЖАТА КНОПКА АВАРИИ!', _label) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label)
 
 def has_own_status(els):      # «Анализ»: its own status rows (Сушка + 3x30101) at the bottom
     return any('<LabelContent>Сушка</LabelContent>' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380 for p in els)
