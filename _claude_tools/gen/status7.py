@@ -67,7 +67,7 @@ def strip_pos(p):
     return re.sub(r'<Position><Height>.*?</Position>', '<Position><Height>%d</Height><MaxHeight>INF</MaxHeight><MaxWidth>INF</MaxWidth>'
                   '<MinHeight>10</MinHeight><MinWidth>10</MinWidth><Width>%d</Width><Y>%d</Y></Position>' % (h, w, Y), p, count=1)
 
-def alarm_strip(bit, text, label):
+def alarm_strip(bit, text, label, size=36):
     """red picture + white text over the status rows, both visible only while 1x<bit> is On"""
     s = open(os.path.join(SRC, PIC_SRC + '.wcfg'), encoding='utf-8-sig').read()
     pic = [p for p in elements(s)[1] if p.startswith('<GraphicsBase i:type="StaticPictureInfo"')][0]
@@ -80,7 +80,7 @@ def alarm_strip(bit, text, label):
     t = re.sub(r'<Comment>[^<]*</Comment>|<Comment/>', FLOOD_MARK, t, count=1)
     t = re.sub(r'<LabelContent>[^<]*</LabelContent>', '<LabelContent>%s</LabelContent>' % text, t)
     t = re.sub(r'<FontColor>[^<]*</FontColor>', '<FontColor>#FFFFFFFF</FontColor>', t)
-    t = re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>36</FontSize>', t)
+    t = re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>%d</FontSize>' % size, t)
     t = re.sub(r'<Alignment>\w+</Alignment>', '<Alignment>Center</Alignment>', t)
     t = re.sub(r'<LeftRightPosition>\w+</LeftRightPosition>', '<LeftRightPosition>Center</LeftRightPosition>', t)
     return [pic, strip_pos(t)]
@@ -91,7 +91,7 @@ STATUS = [p for p in mels if STATUS_MARK in p]
 assert STATUS, 'no gen:status elements in the main menu' 
 # emergency first (lower), flood on top of it; the static text «Сушка» of the status rows is the text template
 _label = [p for p in STATUS if '<LabelContent>Сушка</LabelContent>' in p][0]
-STRIPS = alarm_strip(10061, 'НАЖАТА КНОПКА АВАРИИ!', _label) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label)
+STRIPS = alarm_strip(10061, 'НАЖАТА КНОПКА АВАРИЙНОЙ ОСТАНОВКИ!', _label, 28) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label)
 
 def has_own_status(els):      # «Анализ»: its own status rows (Сушка + 3x30101) at the bottom
     return any('<LabelContent>Сушка</LabelContent>' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380 for p in els)
