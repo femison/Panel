@@ -44,8 +44,29 @@ PIC_SRC = '04ed0362-b3f6-4dc6-bfa2-38f1e2205d2b'     # «User privilege»: a Sta
 VIS_SRC = '56aeda9c-79ca-4d1d-993a-49684b69f3ec'     # system window: a static text with a visibility condition
 DEV = '65122c5a-7855-4da2-acc8-82a32b927da7'          # ONI K800
 
-def visible_if(bit):
-    """VisibilityInfo + VisibilityType: shown while 1x<bit> is On (the system windows use the same with SRB213)"""
+LOCAL = 'a182eddc-9da2-47b2-8801-49fc23afb14e'        # panel memory
+SRW_SECONDS = 5                                       # SRW5 = clock seconds; bit 0 flips every second
+
+def odd_second():
+    """second condition «AND bit 0 of SRW5 = 1» (GraphicsVisibilityConditionInfoDto: ConditionModel Word + BitOffset,
+    LogicType AND; members in DataContract order: alphabetical, Version last). Not seen in a project before."""
+    empty = lambda tag: ('<%s><Abbreviation/><AddressLabelIsVisible>true</AddressLabelIsVisible><AddressType>%s</AddressType>'
+                         '<DataTypeIsVisible>true</DataTypeIsVisible><DeviceAndAbbreviation/><Id>%s</Id><SpeedIsVisible>true</SpeedIsVisible>'
+                         '<SysRegIsEnabled>true</SysRegIsEnabled><SysRegIsVisible>true</SysRegIsVisible><UseAddressReferenceIsVisible>true</UseAddressReferenceIsVisible>'
+                         '<UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCountIsVisible>true</WordCountIsVisible><Version>4</Version>'
+                         '<TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></%s>') % (tag, 'Bit' if tag[0] == 'B' else 'Word', uuid.uuid4(), tag)
+    word = ('<WordAddressInfo><Abbreviation>SRW%d</Abbreviation><AddressLabelIsVisible>true</AddressLabelIsVisible><AddressType>Word</AddressType>'
+            '<DataTypeIsVisible>true</DataTypeIsVisible><DeviceAndAbbreviation>LOCAL:[本地寄存器]:SRW%d</DeviceAndAbbreviation><DeviceId>%s</DeviceId>'
+            '<Id>%s</Id><MainAddress>%d</MainAddress><RegisterId>65792</RegisterId><SpeedIsVisible>true</SpeedIsVisible><SysRegIsEnabled>true</SysRegIsEnabled>'
+            '<SysRegIsVisible>true</SysRegIsVisible><UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCount>1</WordCount>'
+            '<WordCountIsVisible>true</WordCountIsVisible><Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType>'
+            '</WordAddressInfo>') % (SRW_SECONDS, SRW_SECONDS, LOCAL, uuid.uuid4(), SRW_SECONDS)
+    return (empty('BitAddressInfo') + '<BitOffset>0</BitOffset><ConditionModel>Word</ConditionModel>%s'
+            '<IsConditionOn>true</IsConditionOn><LogicType>AND</LogicType><StateConditionTypeDto>Bit</StateConditionTypeDto>' + word + '<Version>3</Version>')
+
+def visible_if(bit, blink=False):
+    """VisibilityInfo + VisibilityType: shown while 1x<bit> is On (the system windows use the same with SRB213);
+    blink: and only in odd seconds of the panel clock"""
     s = open(os.path.join(SRC, VIS_SRC + '.wcfg'), encoding='utf-8-sig').read()
     v = re.search(r'<VisibilityInfo><ConditionCollection><GraphicsVisibilityConditionInfo>.*?<VisibilityType>Condition</VisibilityType>', s, re.S).group(0)
     addr = ('<BitAddressInfo><Abbreviation>1X%d</Abbreviation><AddressLabelIsVisible>true</AddressLabelIsVisible><DataTypeIsVisible>true</DataTypeIsVisible>'
@@ -54,7 +75,12 @@ def visible_if(bit):
             '<SysRegIsEnabled>true</SysRegIsEnabled><SysRegIsVisible>true</SysRegIsVisible><UseAddressReferenceIsVisible>true</UseAddressReferenceIsVisible>'
             '<UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCount>1</WordCount><WordCountIsVisible>true</WordCountIsVisible>'
             '<Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></BitAddressInfo>') % (bit, bit, DEV, uuid.uuid4(), bit)
-    return re.sub(r'<BitAddressInfo>.*?</BitAddressInfo>', lambda m: addr, v, count=1, flags=re.S)
+    v = re.sub(r'<BitAddressInfo>.*?</BitAddressInfo>', lambda m: addr, v, count=1, flags=re.S)
+    if blink:
+        cv = re.search(r'<ConditionValue>.*?</ConditionValue>', v, re.S).group(0)
+        v = v.replace('</GraphicsVisibilityConditionInfo></ConditionCollection>',
+                      '</GraphicsVisibilityConditionInfo><GraphicsVisibilityConditionInfo>%s</GraphicsVisibilityConditionInfo></ConditionCollection>' % (odd_second() % cv), 1)
+    return v
 
 def red_png(w, h):
     import base64, io
@@ -67,16 +93,16 @@ def strip_pos(p):
     return re.sub(r'<Position><Height>.*?</Position>', '<Position><Height>%d</Height><MaxHeight>INF</MaxHeight><MaxWidth>INF</MaxWidth>'
                   '<MinHeight>10</MinHeight><MinWidth>10</MinWidth><Width>%d</Width><Y>%d</Y></Position>' % (h, w, Y), p, count=1)
 
-def alarm_strip(bit, text, label, size=36):
+def alarm_strip(bit, text, label, size=36, blink=False):
     """red picture + white text over the status rows, both visible only while 1x<bit> is On"""
     s = open(os.path.join(SRC, PIC_SRC + '.wcfg'), encoding='utf-8-sig').read()
     pic = [p for p in elements(s)[1] if p.startswith('<GraphicsBase i:type="StaticPictureInfo"')][0]
     pic = pic[:pic.index('</GraphicsBase>') + 15]
-    pic = re.sub(r'<DisplaySetting>.*?</DisplaySetting>', lambda m: '<DisplaySetting>%s</DisplaySetting>' % visible_if(bit), pic, count=1, flags=re.S)
+    pic = re.sub(r'<DisplaySetting>.*?</DisplaySetting>', lambda m: '<DisplaySetting>%s</DisplaySetting>' % visible_if(bit, blink), pic, count=1, flags=re.S)
     pic = re.sub(r'<ImageData>[^<]*</ImageData>', '<ImageData>%s</ImageData>' % red_png(STRIP[2], STRIP[3]), pic)
     pic = strip_pos(pic).replace('<Comment/>', FLOOD_MARK, 1)
     t = label[:label.index('</GraphicsBase>') + 15] if '</GraphicsBase>' in label else label
-    t = re.sub(r'<DisplaySettingInfo>.*?</DisplaySettingInfo>', lambda m: '<DisplaySettingInfo>%s</DisplaySettingInfo>' % visible_if(bit), t, count=1, flags=re.S)
+    t = re.sub(r'<DisplaySettingInfo>.*?</DisplaySettingInfo>', lambda m: '<DisplaySettingInfo>%s</DisplaySettingInfo>' % visible_if(bit, blink), t, count=1, flags=re.S)
     t = re.sub(r'<Comment>[^<]*</Comment>|<Comment/>', FLOOD_MARK, t, count=1)
     t = re.sub(r'<LabelContent>[^<]*</LabelContent>', '<LabelContent>%s</LabelContent>' % text, t)
     t = re.sub(r'<FontColor>[^<]*</FontColor>', '<FontColor>#FFFFFFFF</FontColor>', t)
@@ -89,9 +115,11 @@ main = open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read()
 _, mels, _ = elements(main)
 STATUS = [p for p in mels if STATUS_MARK in p]
 assert STATUS, 'no gen:status elements in the main menu' 
-# emergency first (lower), flood on top of it; the static text «Сушка» of the status rows is the text template
+# emergency (lower), flood above it, and the emergency once more on top only in odd seconds: alone each strip is shown
+# all the time, both together take turns every second. The static text «Сушка» of the status rows is the text template.
 _label = [p for p in STATUS if '<LabelContent>Сушка</LabelContent>' in p][0]
-STRIPS = alarm_strip(10061, 'НАЖАТА КНОПКА АВАРИЙНОЙ ОСТАНОВКИ!', _label, 28) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label)
+_EMERG = ('НАЖАТА КНОПКА АВАРИЙНОЙ ОСТАНОВКИ!', _label, 28)
+STRIPS = alarm_strip(10061, *_EMERG) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label) + alarm_strip(10061, *_EMERG, blink=True)
 
 def has_own_status(els):      # «Анализ»: its own status rows (Сушка + 3x30101) at the bottom
     return any('<LabelContent>Сушка</LabelContent>' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380 for p in els)
