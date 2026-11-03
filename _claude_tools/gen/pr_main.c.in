@@ -1658,6 +1658,7 @@ static void rk_rack(int r)            /* 3 lines: state, protocol, step, phase /
 }
 static void rk_refresh(void)
 {
+    int i;
     rk_rack(0); rk_rack(1);
     ln_clear();
     if (!rs_ok()) ;
@@ -1668,9 +1669,7 @@ static void rk_refresh(void)
         if (ui_get(U_VERR + 2) >= 1 && ui_get(U_VERR + 2) <= 5) { ln_s(S_D_VFIELD); ln_s(VFTXT[ui_get(U_VERR + 2) - 1]); ln_c(0xBB); }
     }
     rk_line(6);
-    ln_clear(); ln_s(S_K_LOAD); ln_cstat(ui_get(U_RKCV)); rk_line(7);
-    ln_clear(); ln_s(S_K_UNXY); ln_cstat(ui_get(U_RKCV + 1)); rk_line(8);
-    ln_clear(); ln_s(S_K_UNB); ln_cstat(ui_get(U_RKCV + 2)); rk_line(9);
+    for (i = 0; i < 3; i++) { ln_clear(); ln_cstat(ui_get(U_RKCV + i)); rk_line(7 + i); }   /* next to the command's row */
 }
 static void rk_logic(int cmd)
 {

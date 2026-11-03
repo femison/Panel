@@ -52,6 +52,8 @@ BTN_BACK = pick(lambda p: '<Text>Назад</Text>' in p)
 NUM_INT = pick(lambda p: '<MainAddress>6110</MainAddress>' in p)
 NUM_DEC = pick(lambda p: '<MainAddress>6111</MainAddress>' in p)
 LINE = pick(lambda p: '<MainAddress>6120</MainAddress>' in p and '<OperationAttrib>CharDisplay' in p)
+_, pels, _ = elements(open(os.path.join(SRC, '1a463a6a-f7a4-48b9-b0da-4e7ebe52c4f3.wcfg'), encoding='utf-8-sig').read())
+RECT = [p for p in pels if p.startswith('<GraphicsBase i:type="RectangleInfo"') and '#FFE6EDF8' in p and 'gen:' not in p][0]
 _, mels, _ = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())
 STATUS = [p for p in mels if 'gen:status' in p]
 
@@ -72,35 +74,47 @@ def numin(tpl, addr, lo, hi, X, Y, w, h):
         p = re.sub(r'(<MinLimit><Constant [^>]*>)\d+(</Constant>)', r'\g<1>%d\2' % lo, p)
     return mark(pos(p, X, Y, w, h))
 
-def line(addr, X, Y, w, h, size):
+def line(addr, X, Y, w, h, size, nchar=RKW):
+    """text line of the macro (LW); FStudio widens a text field by its CharCount, so short fields read fewer characters"""
     p = LINE.replace('<MainAddress>6120</MainAddress>', '<MainAddress>%d</MainAddress>' % addr)
-    p = p.replace('<CharCount>40</CharCount>', '<CharCount>%d</CharCount>' % RKW)
+    p = p.replace('<CharCount>40</CharCount>', '<CharCount>%d</CharCount>' % nchar)
     p = p.replace('<AddressLength>40</AddressLength><Version>5</Version><OccupiedWord>40</OccupiedWord>',
-                  '<AddressLength>%d</AddressLength><Version>5</Version><OccupiedWord>%d</OccupiedWord>' % (RKW, RKW))
-    assert '<CharCount>%d</CharCount>' % RKW in p
+                  '<AddressLength>%d</AddressLength><Version>5</Version><OccupiedWord>%d</OccupiedWord>' % (nchar, nchar))
+    assert '<CharCount>%d</CharCount>' % nchar in p
     return mark(font(pos(p, X, Y, w, h), size))
 
 title = mark(re.sub(r'<LabelContent>[^<]*</LabelContent>', '<LabelContent>%s</LabelContent>' % RACKS_NAME, TITLE))
 back = mark(BTN_BACK.replace(re.search(r'<Window>[^<]+</Window>', BTN_BACK).group(0), '<Window>%s</Window>' % SERV)) \
     if '<Window>' in BTN_BACK else None
 assert back, 'button «Назад» of «Алгоритмы» opens no window'
+def plate(X, Y, w, h):
+    """light plate with a frame (the list rows of «Протоколы»)"""
+    return mark(pos(RECT, X, Y, w, h))
+
+# text fields: the simulator draws Cyrillic about 0.8 x font size wide and needs ~1.6 x font size of height
 page = [title, button('Обновить', C_OPEN, 430, 0, 173, 40, 20), back,
-        line(UI + U_RKMSG, 18, 42, 767, 22, 15)]
-LH = 22
-for i in range(7):                                     # rack 1 (3 lines), rack 2 (3), validation error
-    page.append(line(UI + U_RKLINE + i * RKW, 18, 66 + i * LH + (6 if i >= 3 else 0) + (6 if i >= 6 else 0), 767, LH, 16))
-Y0, RH, SH = 228, 33, 21                               # command rows: inputs + button, then the state line
-rows = [('Загрузить штатив с места (0–1)', C_LOAD, [(NUM_INT, U_RKIN, 0, 1)]),
+        line(UI + U_RKMSG, 12, 42, 776, 24, 14)]
+LH, BH = 25, 3 * 25 + 6                                # rack block: 3 lines + margins
+for r in range(2):                                     # rack 1, rack 2: plate + 3 lines
+    Y = 68 + r * (BH + 4)
+    page.append(plate(6, Y, 788, BH))
+    for i in range(3):
+        page.append(line(UI + U_RKLINE + (r * 3 + i) * RKW, 14, Y + 3 + i * LH, 772, LH, 14 if i else 15))
+page.append(line(UI + U_RKLINE + 6 * RKW, 14, 68 + 2 * (BH + 4), 772, LH, 14))   # validation error
+# commands: «what» | value(s) | «Выполнить» | state of the command register, one row each
+Y0, RH = 68 + 2 * (BH + 4) + LH + 6, 36
+rows = [('Загрузить, место 0–1', C_LOAD, [(NUM_INT, U_RKIN, 0, 1)]),
         ('Выгрузить в X, Y, мм', C_UNXY, [(NUM_DEC, U_RKIN + 1, None, None), (NUM_DEC, U_RKIN + 2, None, None)]),
-        ('Выгрузить в ванночку (0–14)', C_UNB, [(NUM_INT, U_RKIN + 3, 0, 14)])]
+        ('В ванночку 0–14', C_UNB, [(NUM_INT, U_RKIN + 3, 0, 14)])]
 for k, (text, c, inputs) in enumerate(rows):
-    Y = Y0 + k * (RH + SH)
-    page.append(label(text, 8, Y, 330, RH, 16))
+    Y = Y0 + k * (RH + 4)
+    page.append(plate(6, Y - 2, 788, RH + 4))
+    page.append(label(text, 10, Y, 205, RH, 15))
     for j, (tpl, addr, lo, hi) in enumerate(inputs):
-        page.append(numin(tpl, UI + addr, lo, hi, 345 + j * 125, Y, 117, RH))
-    page.append(button('Выполнить', c, 617, Y, 175, RH, 18))
-    page.append(line(UI + U_RKLINE + (7 + k) * RKW, 18, Y + RH, 767, SH, 15))
-assert Y + RH + SH <= 390, Y + RH + SH
+        page.append(numin(tpl, UI + addr, lo, hi, 218 + j * 88, Y, 84, RH))
+    page.append(button('Выполнить', c, 396, Y, 128, RH, 16))
+    page.append(line(UI + U_RKLINE + (7 + k) * RKW, 530, Y + 4, 262, 28, 14, 26))
+assert Y + RH + 2 <= 390, Y + RH + 2
 page += STATUS
 page = [fresh(p, i + 1, i + 1) for i, p in enumerate(page)]
 head = ahead.replace('<UniqueId>%s</UniqueId>' % ALGO, '<UniqueId>%s</UniqueId>' % RACKS, 1)
