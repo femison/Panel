@@ -25,6 +25,8 @@ static void ag(const char*t){int i;printf("=== AG %s\n",t);for(i=0;i<4;i++){prin
 static void ps(const char*t){int i;printf("=== PS %s\n  vals:",t);for(i=0;i<16;i++)printf(" %u",MEM[0][2800+i]);printf("\n  msg: ");pw(U(2840),40);}
 static void lg(const char*t){int i;printf("=== LG %s  head=%u count=%u\n",t,MEM[26][1],MEM[26][2]);for(i=0;i<8;i++){printf("  ");pw(U(3330+i*40),40);}printf("  msg: ");pw(U(3650),40);}
 static void ob(const char*t){printf("=== OB %s\n  name: ",t);pw(U(2970),20);printf("  edit X=%u Y=%u ID=%u  dev X=%u Y=%u ID=%u step=%u\n  msg: ",MEM[0][2961],MEM[0][2962],MEM[0][2963],MEM[0][2964],MEM[0][2965],MEM[0][2966],MEM[0][2968]);pw(U(2990),40);}
+static void rk(const char*t){int i;printf("=== RK %s\n",t);for(i=0;i<10;i++){printf("  ");pw(U(3800+i*60),60);}printf("  msg: ");pw(U(4400),60);
+ printf("  regs: 41091=%u 41092=%04X 41101=%u 41102=%u 41103=%04X 41111=%u 41112=%04X\n",MEM[30][0],MEM[30][1],MEM[30][10],MEM[30][11],MEM[30][12],MEM[30][20],MEM[30][21]);}
 static void setname(int pos,const char*s){int i=0;unsigned short *d=&MEM[3][pos*16];
  const unsigned char*p=(const unsigned char*)s; while(*p){unsigned c=*p++; if(c>=0xC0){c=((c&0x1F)<<6)|(*p++&0x3F);} d[i++]=c;} d[i]=0;}
 int main(){
@@ -97,6 +99,15 @@ int main(){
  MEM[29][0]=5; MEM[29][1]=3; MEM[29][2]=4; cmd(12); dev("validation error P05 step 3 field TIME");
  MEM[29][0]=7; MEM[29][1]=0; MEM[29][2]=1; cmd(12); dev("validation error P07 step count");
  MEM[29][0]=0; cmd(12); dev("no validation error");
+ /* racks page: rack state, validation error, load / unload commands (4x41091.. = bank 30) */
+ MEM[27][0]=3; MEM[27][1]=5; MEM[27][2]=3; MEM[27][3]=5; MEM[27][4]=105; MEM[27][5]=135; MEM[27][6]=14; MEM[27][7]=12; MEM[27][8]=106; MEM[27][9]=PAUSE(14,40);
+ MEM[28][0]=0; MEM[28][4]=2; MEM[29][0]=5; MEM[29][1]=3; MEM[29][2]=4; cmd(115); rk("open: rack 1 paused, rack 2 idle, validation error");
+ MEM[0][3750]=1; cmd(116); rk("load from place 1");
+ MEM[30][1]=EXEC(127); cmd(116); rk("load again while executing");
+ MEM[0][3751]=1234; MEM[0][3752]=567; cmd(117); rk("unload at X 123.4 Y 56.7");
+ MEM[0][3753]=15; cmd(118); rk("unload into bath 15 (out of range)");
+ MEM[0][3753]=14; MEM[30][1]=OK(127); cmd(118); rk("unload into bath 14");
+ MEM[29][0]=0; MEM[27][0]=0; cmd(115); rk("refresh");
  cmd(120); lg("journal open");
  cmd(122); lg("older page");
  { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }

@@ -165,6 +165,11 @@
 #define C_AG_REST   113   /* PROTOCOL_RESTORE (2nd press) */
 #define C_AG_MOVE   114   /* absolute move to U_AGXYZ */
 #define C_AG_LAST   114
+#define C_RK_OPEN   115   /* page Racks (7"): read rack state, validation error, load / unload command registers */
+#define C_RK_LOAD   116   /* load the rack from place U_RKIN (0..1): 4x41091, command 4x41092 */
+#define C_RK_UNXY   117   /* unload the rack at X, Y (mm x 10): 4x41101 / 41102, command 4x41103 */
+#define C_RK_UNB    118   /* unload the rack into bath index U_RKIN+3 (0..14): 4x41111, command 4x41112 */
+#define C_RK_LAST   118
 #define C_LG_OPEN   120   /* journal B_7: open (newest first) */
 #define C_LG_UP     121   /* newer page */
 #define C_LG_DOWN   122   /* older page */
@@ -280,6 +285,16 @@
 #define RSW      10
 #define U_RSOK   3720     /* 1 = read at least once */
 #define U_VERR   3721     /* 3: validation error 3x30340..30342: protocol (0 = none), step, field */
+/* page Racks (B_86): inputs, cache of the load / unload command registers, lines */
+#define U_RKIN   3750     /* 4: load place 0..1, unload X, Y (mm x 10), unload bath index 0..14 */
+#define U_RKCV   3754     /* 3: last values of 4x41092, 41103, 41112 (CMDV_START = sent by the panel) */
+#define U_RKLINE 3800     /* RKLINES x RKW: rack 1 (3), rack 2 (3), validation, load, unload X/Y, unload bath */
+#define RKLINES  10
+#define RKW      60       /* the 7" page has room for 60 characters a line */
+#define U_RKMSG  4400     /* RKW: message (..4459) */
+#define RKC_LOAD 1        /* offsets from 4x41091 (macro address rkc) of the command registers */
+#define RKC_UNXY 12
+#define RKC_UNB  21
 #define RS_IDLE   0
 #define RS_RUN    1
 #define RS_WAIT   2
@@ -303,12 +318,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 3750
+#define UIW 4460
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
-   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74 };
+   45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
+   75 racks page inputs */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1609,6 +1625,68 @@ static void ag_logic(int cmd)
     ag_refresh();
 }
 
+/* ---------- page Racks: state of both racks, validation error, load / unload commands ---------- */
+static int g_rk_send;                 /* 0 none, C_RK_LOAD / C_RK_UNXY / C_RK_UNB: written in MacroMain */
+static void rk_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_RKMSG, RKW); }
+static void rk_line(int i) { ln_out(U_RKLINE + i * RKW, RKW); }
+static void rk_rack(int r)            /* 3 lines: state, protocol, step, phase / place, next, time left / pause, reagent, START */
+{
+    int st = rs(r, 0);
+    ln_clear(); ln_s(S_A_RACK); ln_n(r + 1, 1); ln_s(S_A_DASH);
+    if (!rs_ok()) ln_s(S_A_UNKNOWN);
+    else {
+        if (st <= RS_ERROR) ln_s(RSTXT[st]); else ln_n(st, 1);
+        if (rs(r, 1)) { ln_s(S_K_SEP); ln_s(S_P); ln_n(rs(r, 1), 2); }
+        if (rs(r, 2)) { ln_s(S_K_SEP); ln_s(S_K_STEP); ln_n(rs(r, 2), 1); }
+        if (rs_work(st) && rs(r, 3) <= 5) { ln_s(S_K_SEP); ln_s(PHTXT[rs(r, 3)]); }
+    }
+    rk_line(r * 3);
+    ln_clear();
+    if (rs_ok()) {
+        ln_s(S_K_PLACE); ln_place(rs(r, 4));
+        if (rs(r, 8)) { ln_s(S_K_NEXT); ln_place(rs(r, 8)); }
+        if (rs(r, 5)) { ln_s(S_K_LEFT); ln_mmss(rs(r, 5)); }
+    }
+    rk_line(r * 3 + 1);
+    ln_clear();
+    if (rs_ok()) {
+        if (rs(r, 6)) { ln_s(S_K_PAUSE); ln_cerr(rs(r, 6)); }      /* the START status would repeat the reason */
+        else { ln_s(S_K_START); ln_cstat(rs(r, 9)); }
+        if (rs(r, 7)) { ln_s(S_K_SEP); ln_s(S_ID); ln_n(rs(r, 7), 1); }
+    }
+    rk_line(r * 3 + 2);
+}
+static void rk_refresh(void)
+{
+    rk_rack(0); rk_rack(1);
+    ln_clear();
+    if (!rs_ok()) ;
+    else if (ui_get(U_VERR) == 0) ln_s(S_K_VAL_OK);
+    else {
+        ln_s(S_D_VERR); ln_n(ui_get(U_VERR), 2);
+        if (ui_get(U_VERR + 1)) { ln_s(S_D_VSTEP); ln_n(ui_get(U_VERR + 1), 1); }
+        if (ui_get(U_VERR + 2) >= 1 && ui_get(U_VERR + 2) <= 5) { ln_s(S_D_VFIELD); ln_s(VFTXT[ui_get(U_VERR + 2) - 1]); ln_c(0xBB); }
+    }
+    rk_line(6);
+    ln_clear(); ln_s(S_K_LOAD); ln_cstat(ui_get(U_RKCV)); rk_line(7);
+    ln_clear(); ln_s(S_K_UNXY); ln_cstat(ui_get(U_RKCV + 1)); rk_line(8);
+    ln_clear(); ln_s(S_K_UNB); ln_cstat(ui_get(U_RKCV + 2)); rk_line(9);
+}
+static void rk_logic(int cmd)
+{
+    int k = cmd - C_RK_LOAD;          /* 0 load, 1 unload X/Y, 2 unload bath */
+    g_rk_send = 0;
+    if (cmd == C_RK_OPEN) rk_msg(S_G_HELLO);
+    else if (cs_busy(ui_get(U_RKCV + k))) rk_msg(S_A_M_CBUSY);
+    else if ((cmd == C_RK_LOAD && ui_get(U_RKIN) > 1) || (cmd == C_RK_UNB && ui_get(U_RKIN + 3) > 14)) rk_msg(S_K_RANGE);
+    else {
+        g_rk_send = cmd;
+        ui_set(U_RKCV + k, CMDV_START);
+        rk_msg(S_G_SENT);
+    }
+    rk_refresh();
+}
+
 /* Two macros are built from this source: pr_main (panel memory only, fast) and
    pr_dev (also talks to the controller). DEVMACRO is defined by the generator. */
 static int is_devcmd(int c)
@@ -1617,7 +1695,8 @@ static int is_devcmd(int c)
            c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
-           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST);
+           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
+           (c >= C_RK_OPEN && c <= C_RK_LAST);
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 
@@ -1720,6 +1799,7 @@ static int pr_logic(void)
     if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
     if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
+    if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST) { lg_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
@@ -1942,12 +2022,24 @@ int MacroMain()
     }
     if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
+    if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) {   /* page Racks: racks, validation error, load / unload commands */
+        GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);
+        GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
+        g_ui[U_RSOK] = 1;
+        for (n = 0; n <= 2 * RSW; n++) g_uid[U_RSC + n] = 1;
+        GetMem(g_ui + U_VERR, @verr@, 0, 6);
+        for (n = 0; n < 3; n++) g_uid[U_VERR + n] = 1;
+        g_ui[U_RKCV] = (u16)GetWord(@rkc@, RKC_LOAD);
+        g_ui[U_RKCV + 1] = (u16)GetWord(@rkc@, RKC_UNXY);
+        g_ui[U_RKCV + 2] = (u16)GetWord(@rkc@, RKC_UNB);
+        for (n = 0; n < 3; n++) g_uid[U_RKCV + n] = 1;
+    }
     if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
 /*}DEV*/
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0;
     pr_logic();
 
     /* panel memory first (screen updates at once), the controller after it */
@@ -2017,6 +2109,19 @@ int MacroMain()
     if (g_cw[R_CR] >= 0) SetWord(@cn_rack@, 0, (u16)g_cw[R_CR]);
     if (g_cw[R_CC] == CMDV_START) SetWord(@cn_cmd@, 0, 0);   /* reset a finished command first */
     if (g_cw[R_CC] >= 0) SetWord(@cn_cmd@, 0, (u16)g_cw[R_CC]);
+    /* page Racks: argument(s), then 0x0000 (reset a finished command) and 0xFFFF */
+    if (g_rk_send == C_RK_LOAD) {
+        SetWord(@rkc@, RKC_LOAD - 1, (u16)g_ui[U_RKIN]);
+        SetWord(@rkc@, RKC_LOAD, 0); SetWord(@rkc@, RKC_LOAD, CMDV_START);
+    }
+    if (g_rk_send == C_RK_UNXY) {
+        SetWord(@rkc@, RKC_UNXY - 2, (u16)g_ui[U_RKIN + 1]); SetWord(@rkc@, RKC_UNXY - 1, (u16)g_ui[U_RKIN + 2]);
+        SetWord(@rkc@, RKC_UNXY, 0); SetWord(@rkc@, RKC_UNXY, CMDV_START);
+    }
+    if (g_rk_send == C_RK_UNB) {
+        SetWord(@rkc@, RKC_UNB - 1, (u16)g_ui[U_RKIN + 3]);
+        SetWord(@rkc@, RKC_UNB, 0); SetWord(@rkc@, RKC_UNB, CMDV_START);
+    }
 /*}DEV*/
     return 0;
 }
