@@ -6,7 +6,7 @@ T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(T), 'gen'))
 import build_macro
 # address token -> fake memory bank used by the harnesses
-m = {'ui': 0, 'dev': 1, 'st': 2, 'rn': 3, 'stm': 4, 'rkbuf': 5, 'rkidx': 6, 'reag': 20, 'bath': 21, 'par': 22, 'pos': 23, 'mv': 19, 'clk': 24, 'lg': 25, 'lgh': 26, 'rk1': 27, 'rk2': 28, 'verr': 29, 'rkc': 30}
+m = {'ui': 0, 'dev': 1, 'st': 2, 'rn': 3, 'stm': 4, 'rkbuf': 5, 'rkidx': 6, 'reag': 20, 'bath': 21, 'par': 22, 'pos': 23, 'mv': 19, 'clk': 24, 'lg': 25, 'lgh': 26, 'rk1': 27, 'rk2': 28, 'verr': 29, 'rkc': 30, 'usr': 31}
 for i, k in enumerate(['pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd', 'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd',
                        'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']): m[k] = 7 + i
 for dev, name in [(False, 'loc'), (True, 'dev')]:
@@ -18,7 +18,8 @@ import shutil
 CC = ['gcc'] if shutil.which('gcc') else [sys.executable, '-m', 'ziglang', 'cc']   # pip install ziglang
 for h in ['h7', 'h8', 'h9', 'h10']:
     out = os.path.join(T, 'z_' + h + exe)
-    r = subprocess.run(CC + ['-w', '-I', T, '-o', out] + [os.path.join(T, f) for f in [h + '.c', 'two.c', 'pr_loc.c', 'pr_dev.c']])
+    os.makedirs(os.path.join(T, 'usb_test'), exist_ok=True)
+    r = subprocess.run(CC + ['-w', '-I', T, '-DUSB_DIR1="usb_test"', '-DUSB_DIR2="usb_none"', '-DUSB_NO_SYNC', '-o', out] + [os.path.join(T, f) for f in [h + '.c', 'two.c', 'pr_loc.c', 'pr_dev.c']])
     if r.returncode: sys.exit('compile failed: ' + h)
     res = subprocess.run([out], cwd=T, capture_output=True)
     open(os.path.join(T, 'out_%s.txt' % h), 'wb').write(res.stdout)

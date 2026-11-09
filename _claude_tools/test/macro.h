@@ -1,4 +1,6 @@
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 int GetWord(int a, int off);
 void SetWord(int a, int off, unsigned short v);
 void GetMem(void *d, int a, int off, int bytes);

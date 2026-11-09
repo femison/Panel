@@ -174,7 +174,17 @@
 #define C_LG_UP     121   /* newer page */
 #define C_LG_DOWN   122   /* older page */
 #define C_LG_CLEAR  123   /* clear (2nd press) */
-#define C_LG_LAST   123
+#define C_LG_LOGIN  124   /* button "to main menu" on the login page: entry "login: <user>" (SRW434) */
+#define C_LG_LOGOUT 125   /* "log out" in the main menu: entry "logout: <user>" */
+#define C_LG_USB    126   /* journal to the USB stick as CSV (UTF-8), oldest first */
+#define C_LG_USBCLR 127   /* the same, then clear the journal (2nd press) */
+#define C_LG_LAST   127
+#ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
+#define USB_DIR1 "/disk/usb1"
+#endif
+#ifndef USB_DIR2
+#define USB_DIR2 "/disk/usb2"
+#endif
 
 /* ---------- controller command registers (Modbus map 4x41021..41082) ----------
    Format: "Modbus Command Protocol" (modbus_command_logic.pdf, 29.09.2026), decoded only in cs_*.
@@ -1352,6 +1362,52 @@ static void log_racks(void)           /* pr_dev, after the rack command register
     }
 }
 static u16 g_lall[LOGN * LOGW];       /* the ring, read for the journal page */
+static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
+static void ln_user(void)
+{
+    int i;
+    unsigned c;
+    for (i = 0; i < 16; i++) {
+        c = (i & 1) ? (unsigned)(g_usr[i >> 1] >> 8) : (unsigned)(g_usr[i >> 1] & 0xFF);
+        if (!c) break;
+        ln_c(c >= 0xC0 ? (u16)(0x410 + c - 0xC0) : (u16)c);   /* single-byte Cyrillic as cp1251 */
+    }
+}
+static void fput_c(FILE *f, unsigned c)  /* UTF-16 code -> UTF-8 */
+{
+    if (c < 0x80) fputc((int)c, f);
+    else if (c < 0x800) { fputc((int)(0xC0 | (c >> 6)), f); fputc((int)(0x80 | (c & 63)), f); }
+    else { fputc((int)(0xE0 | (c >> 12)), f); fputc((int)(0x80 | ((c >> 6) & 63)), f); fputc((int)(0x80 | (c & 63)), f); }
+}
+static int lg_count(void);
+static int lg_usb(void)               /* number of entries written, -1 = no stick / write error */
+{
+    static const char *const dirs[2] = { USB_DIR1, USB_DIR2 };
+    char path[96];
+    FILE *f = 0;
+    int d, k, i, n = lg_count();
+    u16 *e;
+    const u16 *h;
+    for (d = 0; d < 2 && !f; d++) {
+        sprintf(path, "%s/ONI_journal_%04u%02u%02u_%02u%02u.csv", dirs[d], g_clk[0], g_clk[1], g_clk[2], g_clk[3], g_clk[4]);
+        f = fopen(path, "wb");
+    }
+    if (!f) return -1;
+    fputs("\xEF\xBB\xBF", f);       /* BOM: Excel opens the file as UTF-8 */
+    for (h = S_L_CSVHDR; *h; h++) fput_c(f, *h);
+    fputs("\r\n", f);
+    for (k = n - 1; k >= 0; k--) {    /* oldest first */
+        e = g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW;
+        fprintf(f, "%02u.%02u.%04u;%02u:%02u;", e[2], e[1], e[0], e[3], e[4]);
+        for (i = 0; i < LOGTXT && e[5 + i]; i++) fput_c(f, e[5 + i]);
+        fputs("\r\n", f);
+    }
+    if (fclose(f)) return -1;
+#ifndef USB_NO_SYNC
+    system("sync");                   /* the stick may be pulled out right after the message */
+#endif
+    return n;
+}
 static int lg_count(void) { return g_lh[2] <= LOGN ? g_lh[2] : LOGN; }
 static void lg_refresh(const u16 *msg)
 {
@@ -1373,23 +1429,45 @@ static void lg_refresh(const u16 *msg)
     else { ln_s(S_L_CNT); ln_n(top + 1, 1); ln_c('-'); ln_n(top + LGROWS < n ? top + LGROWS : n, 1); ln_s(S_L_OF); ln_n(n, 1); }
     ln_out(U_LGMSG, MSGW);
 }
+static void lg_clear(void)            /* empty ring + entry "journal cleared", shown at once */
+{
+    int n;
+    g_lh[1] = 0; g_lh[2] = 0; g_lh_dirty = 1;
+    log_s(S_L_CLEARED);
+    /* the new entry is written in MacroMain; show it already */
+    for (n = 0; n < LOGW; n++) g_lall[n] = g_lnew[0][n];
+    g_lh[1] = 1; g_lh[2] = 1;
+    ui_set(U_LGTOP, 0); lg_refresh(0);
+    g_lh[1] = 0; g_lh[2] = 0;
+}
 static void lg_logic(int cmd)
 {
     int top = ui_get(U_LGTOP), n = lg_count();
-    if (cmd != C_LG_CLEAR) ui_set(U_PEND, 0);
+    if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
+    case C_LG_LOGIN:
+    case C_LG_LOGOUT:
+        ln_clear(); ln_s(cmd == C_LG_LOGIN ? S_L_LOGIN : S_L_LOGOUT); ln_user(); log_line();
+        return;
+    case C_LG_USB:
+        n = lg_usb();
+        if (n < 0) { lg_refresh(S_L_NOUSB); return; }
+        ln_clear(); ln_s(S_L_USB); ln_n(n, 1); log_line();
+        ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_out(U_LGMSG, MSGW);
+        return;
+    case C_LG_USBCLR:
+        if (!confirm(C_LG_USBCLR, 0)) { lg_refresh(S_L_USBCONF); return; }
+        n = lg_usb();
+        if (n < 0) { lg_refresh(S_L_NOUSB); return; }
+        lg_clear();
+        ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_s(S_L_USBCLRD); ln_out(U_LGMSG, MSGW);
+        return;
     case C_LG_OPEN: top = 0; break;
     case C_LG_UP: top = top >= LGROWS ? top - LGROWS : 0; break;
     case C_LG_DOWN: if (top + LGROWS < n) top += LGROWS; break;
     case C_LG_CLEAR:
         if (!confirm(C_LG_CLEAR, 0)) { ui_set(U_LGTOP, top); lg_refresh(S_L_CONF); return; }
-        g_lh[1] = 0; g_lh[2] = 0; g_lh_dirty = 1; top = 0;
-        log_s(S_L_CLEARED);
-        /* the new entry is written in MacroMain; show it already */
-        for (n = 0; n < LOGW; n++) g_lall[n] = g_lnew[0][n];
-        g_lh[1] = 1; g_lh[2] = 1;
-        ui_set(U_LGTOP, 0); lg_refresh(0);
-        g_lh[1] = 0; g_lh[2] = 0;
+        lg_clear();
         return;
     }
     if (top >= n) top = 0;
@@ -2035,8 +2113,9 @@ int MacroMain()
     }
     if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
 /*}DEV*/
-    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST)
+    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
+    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
 
     g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0;
     pr_logic();
