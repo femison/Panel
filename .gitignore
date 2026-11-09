@@ -18,3 +18,4 @@ __pycache__/
 /HMI/System/UserPermissionConfigInfo.cfg
 /HMI/System/UserLevelConfigInfo.cfg
 /HMI/System/GlobalConfigInfo.cfg
+_claude_tools/test/usb_test/
