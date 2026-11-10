@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-unsigned short MEM[32][8000];
+unsigned short MEM[40][8000];
 int GetWord(int a,int off){return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
 void GetMem(void*d,int a,int off,int b){memcpy(d,&MEM[a][off],b);}
@@ -27,6 +27,7 @@ static void lg(const char*t){int i;printf("=== LG %s  head=%u count=%u\n",t,MEM[
 static void ob(const char*t){printf("=== OB %s\n  name: ",t);pw(U(2970),20);printf("  edit X=%u Y=%u ID=%u  dev X=%u Y=%u ID=%u step=%u\n  msg: ",MEM[0][2961],MEM[0][2962],MEM[0][2963],MEM[0][2964],MEM[0][2965],MEM[0][2966],MEM[0][2968]);pw(U(2990),40);}
 static void rk(const char*t){int i;printf("=== RK %s\n",t);for(i=0;i<10;i++){printf("  ");pw(U(3800+i*60),60);}printf("  msg: ");pw(U(4400),60);
  printf("  regs: 41091=%u 41092=%04X 41101=%u 41102=%u 41103=%04X 41111=%u 41112=%04X\n",MEM[30][0],MEM[30][1],MEM[30][10],MEM[30][11],MEM[30][12],MEM[30][20],MEM[30][21]);}
+static void sj(const char*t){int i;printf("=== SJ %s  head=%u count=%u\n",t,MEM[33][1],MEM[33][2]);for(i=0;i<8;i++){printf("  ");pw(U(4470+i*48),48);}printf("  msg: ");pw(U(4860),48);}
 static void setname(int pos,const char*s){int i=0;unsigned short *d=&MEM[3][pos*16];
  const unsigned char*p=(const unsigned char*)s; while(*p){unsigned c=*p++; if(c>=0xC0){c=((c&0x1F)<<6)|(*p++&0x3F);} d[i++]=c;} d[i]=0;}
 int main(){
@@ -111,6 +112,10 @@ int main(){
  /* login / logout entries (SRW434 = bank 31, 2 single-byte chars a word) and the journal on the USB stick */
  MEM[31][0]=0x7669; MEM[31][1]=0x6E61; MEM[31][2]=0; cmd(124); cmd(125);
  cmd(120); lg("journal open");
+ cmd(128); sj("service journal open");
+ cmd(131); sj("filter: alarms"); cmd(131); sj("filter: changes"); cmd(131);
+ cmd(132); sj("service journal to USB");
+ cmd(133); cmd(133); sj("service journal cleared");
  cmd(126); lg("to USB");
  { FILE *f=fopen("usb_test/ONI_journal_20261028_0905.csv","rb"); int c,l=0; printf("  csv:"); if(!f) printf(" (no file)"); else { while((c=fgetc(f))!=EOF && l<6){ putchar(c); if(c=='\n') l++; } fclose(f);} printf("\n"); }
  cmd(127); lg("to USB + clear, 1st press"); cmd(127); lg("to USB + clear, 2nd press");

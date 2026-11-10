@@ -179,6 +179,13 @@
 #define C_LG_USB    126   /* journal to the USB stick as CSV (UTF-8), oldest first */
 #define C_LG_USBCLR 127   /* the same, then clear the journal (2nd press) */
 #define C_LG_LAST   127
+#define C_SJ_OPEN   128   /* service journals (Service -> Journals): open, newest first */
+#define C_SJ_UP     129
+#define C_SJ_DOWN   130
+#define C_SJ_FILTER 131   /* all -> alarms and errors -> changes -> all */
+#define C_SJ_USB    132   /* service journal to the USB stick (CSV) */
+#define C_SJ_CLEAR  133   /* clear (2nd press) */
+#define C_SJ_LAST   133
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
 #define USB_DIR1 "/disk/usb1"
 #endif
@@ -305,6 +312,16 @@
 #define RKC_LOAD 1        /* offsets from 4x41091 (macro address rkc) of the command registers */
 #define RKC_UNXY 12
 #define RKC_UNB  21
+/* service journal page (Service -> Journals) */
+#define U_SJTOP  4460     /* first shown entry of the filtered list */
+#define U_SJFILT 4461     /* 0 all, 1 alarms and errors, 2 changes */
+#define U_SJLINES 4470    /* LGROWS x SJW */
+#define SJW      48       /* the 7" page has room for 48 characters a row */
+#define U_SJMSG  4860     /* SJW: message (..4907) */
+#define SJ_MAGIC 0x534A   /* header RW12990..: magic, head, count, last error of 7 command registers */
+#define SJHW     10
+#define SJ_ALARM  1       /* entry type (high byte of the minute word) */
+#define SJ_CHANGE 2
 #define RS_IDLE   0
 #define RS_RUN    1
 #define RS_WAIT   2
@@ -328,13 +345,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 4460
+#define UIW 4910
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
-   75 racks page inputs */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75 };
+   75 racks page inputs, 89 service journal page */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -433,6 +450,22 @@ static void log_line(void)    /* the line built in g_line -> new journal entry *
     for (i = 0; i < LOGTXT; i++) e[5 + i] = i < g_pos ? g_line[i] : 0;
 }
 static void log_s(const u16 *s) { ln_clear(); ln_s(s); log_line(); }
+/* service journal: the same entries, a type in the high byte of the minute word, written in MacroMain */
+static u16 g_sjh[SJHW];
+static int g_sjh_dirty;
+static u16 g_snew[LOGNEW][LOGW];
+static int g_snew_n;
+static void slog_line(int type)       /* the line built in g_line -> new service journal entry */
+{
+    int i;
+    u16 *e;
+    if (g_snew_n >= LOGNEW) return;
+    e = g_snew[g_snew_n++];
+    for (i = 0; i < 5; i++) e[i] = g_clk[i];
+    e[4] = (u16)(g_clk[4] | (type << 8));
+    for (i = 0; i < LOGTXT; i++) e[5 + i] = i < g_pos ? g_line[i] : 0;
+}
+static void ln_mm(unsigned int v) { ln_n(v / 10, 1); ln_c('.'); ln_n(v % 10, 1); }
 static void dmsg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_DMSG, DLW); }
 
 /* ---------- controller command registers ---------- */
@@ -743,7 +776,7 @@ static void dev_logic(int cmd)
         n = do_todev();
         if (!g_dev_write) break;
         cmd_send(-1, 0, R_SV);
-        ln_clear(); ln_s(S_L_TODEV); ln_n(n, 1); log_line();
+        ln_clear(); ln_s(S_L_TODEV); ln_n(n, 1); log_line(); slog_line(SJ_CHANGE);
         ln_clear(); ln_s(S_M_TODEV); ln_n(n, 1); ln_s(S_D_SAVING); ln_out(U_DMSG, DLW);
         break;
     case C_VAL_SEL:
@@ -1357,11 +1390,116 @@ static void log_racks(void)           /* pr_dev, after the rack command register
         ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1);
         if ((c >> 8) == 2) ln_s(S_L_DONE);
         else if ((c >> 8) == 3 && (c & 0x3F) == E_INTERRUPTED) ln_s(S_L_ABORTED);
-        else { ln_s((c >> 8) == 1 ? S_L_PAUSE : S_L_ERR); ln_cerr(c & 0x3F); }
+        else { ln_s((c >> 8) == 1 ? S_L_PAUSE : S_L_ERR); ln_cerr(c & 0x3F); log_line(); slog_line(SJ_ALARM); continue; }
         log_line();
     }
 }
 static u16 g_lall[LOGN * LOGW];       /* the ring, read for the journal page */
+static u16 g_sall[LOGN * LOGW];       /* the service ring, read for its page */
+static u16 g_sidx[LOGN];              /* filtered entries, newest first */
+static int sj_count(void) { return g_sjh[2] <= LOGN ? g_sjh[2] : LOGN; }
+static u16 *sj_entry(int k) { return g_sall + ((g_sjh[1] + LOGN - 1 - k) % LOGN) * LOGW; }   /* k = 0: newest */
+static int sj_type(const u16 *e) { return e[4] >> 8; }
+static int sj_filter(void)            /* fills g_sidx, returns the number of entries shown */
+{
+    int k, n = 0, f = ui_get(U_SJFILT), c = sj_count();
+    for (k = 0; k < c; k++) if (!f || sj_type(sj_entry(k)) == f) g_sidx[n++] = (u16)k;
+    return n;
+}
+static void sj_cmd_errors(void)       /* pr_dev: a command register that turned to ERROR -> alarm entry */
+{
+    static const u16 *const LBL[7] = { S_D_VAL, S_D_SAVE, S_D_REST, S_G_MOVE, S_J_LOAD, S_J_UNXY, S_J_UNB };
+    u16 v[7];
+    int k, e;
+    v[0] = g_cv[R_VC]; v[1] = g_cv[R_SV]; v[2] = g_cv[R_RS]; v[3] = (u16)ui_get(U_AGMV);
+    v[4] = (u16)ui_get(U_RKCV); v[5] = (u16)ui_get(U_RKCV + 1); v[6] = (u16)ui_get(U_RKCV + 2);
+    for (k = 0; k < 7; k++) {
+        e = (cs_state(v[k]) == CS_ERR && v[k] != CMDV_START) ? cs_err(v[k]) : 0;
+        if (e == g_sjh[3 + k]) continue;
+        g_sjh[3 + k] = (u16)e; g_sjh_dirty = 1;
+        if (e) { ln_clear(); ln_s(LBL[k]); ln_cerr(e); slog_line(SJ_ALARM); }
+    }
+}
+static void sj_refresh(const u16 *msg)
+{
+    static const u16 *const FTXT[3] = { S_J_ALL, S_J_ALARMS, S_J_CHANGES };
+    int r, i, n = sj_filter(), top = ui_get(U_SJTOP), f = ui_get(U_SJFILT);
+    u16 *e;
+    for (r = 0; r < LGROWS; r++) {
+        ln_clear();
+        if (top + r < n) {
+            e = sj_entry(g_sidx[top + r]);
+            ln_n(e[2], 2); ln_c('.'); ln_n(e[1], 2); ln_c(' '); ln_n(e[3], 2); ln_c(':'); ln_n(e[4] & 0xFF, 2); ln_c(' ');
+            if (sj_type(e) == SJ_ALARM) { ln_c('!'); ln_c(' '); }
+            for (i = 0; i < LOGTXT && e[5 + i]; i++) ln_c(e[5 + i]);
+        }
+        ln_out(U_SJLINES + r * SJW, SJW);
+    }
+    ln_clear(); ln_s(FTXT[f <= 2 ? f : 0]); ln_s(S_K_SEP);
+    if (msg) ln_s(msg);
+    else if (!n) ln_s(S_J_EMPTY);
+    else { ln_s(S_J_CNT); ln_n(top + 1, 1); ln_c('-'); ln_n(top + LGROWS < n ? top + LGROWS : n, 1); ln_s(S_L_OF); ln_n(n, 1); }
+    ln_out(U_SJMSG, SJW);
+}
+static void fput_c(FILE *f, unsigned c);
+static int sj_usb(void)               /* the filtered list, oldest first; -1 = no stick / write error */
+{
+    static const char *const dirs[2] = { USB_DIR1, USB_DIR2 };
+    char path[96];
+    FILE *f = 0;
+    int d, k, i, n = sj_filter();
+    u16 *e;
+    const u16 *h;
+    for (d = 0; d < 2 && !f; d++) {
+        sprintf(path, "%s/ONI_service_%04u%02u%02u_%02u%02u.csv", dirs[d], g_clk[0], g_clk[1], g_clk[2], g_clk[3], g_clk[4]);
+        f = fopen(path, "wb");
+    }
+    if (!f) return -1;
+    fputs("\xEF\xBB\xBF", f);
+    for (h = S_J_CSVHDR; *h; h++) fput_c(f, *h);
+    fputs("\r\n", f);
+    for (k = n - 1; k >= 0; k--) {
+        e = sj_entry(g_sidx[k]);
+        fprintf(f, "%02u.%02u.%04u;%02u:%02u;", e[2], e[1], e[0], e[3], e[4] & 0xFF);
+        for (h = sj_type(e) == SJ_ALARM ? S_J_ALARM1 : S_J_CHANGE1; *h; h++) fput_c(f, *h);
+        fputc(';', f);
+        for (i = 0; i < LOGTXT && e[5 + i]; i++) fput_c(f, e[5 + i]);
+        fputs("\r\n", f);
+    }
+    if (fclose(f)) return -1;
+#ifndef USB_NO_SYNC
+    system("sync");
+#endif
+    return n;
+}
+static void sj_logic(int cmd)
+{
+    int top = ui_get(U_SJTOP), n;
+    if (cmd != C_SJ_CLEAR) ui_set(U_PEND, 0);
+    switch (cmd) {
+    case C_SJ_OPEN: top = 0; break;
+    case C_SJ_UP: top = top >= LGROWS ? top - LGROWS : 0; break;
+    case C_SJ_DOWN: if (top + LGROWS < sj_filter()) top += LGROWS; break;
+    case C_SJ_FILTER: ui_set(U_SJFILT, (ui_get(U_SJFILT) + 1) % 3); top = 0; break;
+    case C_SJ_USB:
+        n = sj_usb();
+        ui_set(U_SJTOP, top);
+        if (n < 0) { sj_refresh(S_L_NOUSB); return; }
+        ln_clear(); ln_s(S_J_USB); ln_n(n, 1); log_line();
+        sj_refresh(0); ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_out(U_SJMSG, SJW);
+        return;
+    case C_SJ_CLEAR:
+        if (!confirm(C_SJ_CLEAR, 0)) { ui_set(U_SJTOP, top); sj_refresh(S_L_CONF); return; }
+        g_sjh[1] = 0; g_sjh[2] = 0; g_sjh_dirty = 1;
+        log_s(S_J_CLEARED);
+        ui_set(U_SJTOP, 0); sj_refresh(S_J_CLEARED);
+        return;
+    }
+    n = sj_filter();
+    if (top >= n) top = 0;
+    ui_set(U_SJTOP, top);
+    sj_refresh(0);
+}
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
 static void ln_user(void)
 {
@@ -1512,7 +1650,7 @@ static void rg_write(void)            /* the write itself is done in MacroMain (
         if (ui_get(U_RDOK) && ui_get(U_RDEV + p) == g_reag[p]) continue;
         ln_clear(); ln_s(S_L_POS); ln_n(p + 1, 1); ln_s(S_L_ID); ln_n(ui_get(U_RDEV + p), 1); ln_c(0x2192); ln_n(g_reag[p], 1);
         if (pos_named(p)) { ln_c(' '); ln_name(g_rn + p * NAMEW, NAMEW); }
-        log_line();
+        log_line(); slog_line(SJ_CHANGE);
     }
     for (p = 0; p < REAG_MAX; p++) ui_set(U_RDEV + p, g_reag[p]);
     ui_set(U_RDOK, 1);
@@ -1550,8 +1688,14 @@ static void ps_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_PMSG, MSGW); }
 static void ps_write(void)            /* the write itself is done in MacroMain (pr_dev) */
 {
     int i;
+    int pg = ps_page();
     g_ps_write = 1;
-    log_s(ps_page() ? S_L_PARAMS : S_L_SETS);
+    log_s(pg ? S_L_PARAMS : S_L_SETS);
+    for (i = 0; i < PAR_N[pg]; i++) {
+        if (ui_get(U_PV + i) == ui_get(U_PO + i)) continue;
+        ln_clear(); ln_s(pg ? S_J_PAR : S_J_SET); ln_n(40000 + PAR_OFF[pg][i], 5); ln_s(S_J_COLON);
+        ln_n(ui_get(U_PO + i), 1); ln_c(0x2192); ln_n(ui_get(U_PV + i), 1); slog_line(SJ_CHANGE);
+    }
     for (i = 0; i < PAR_MAX; i++) ui_set(U_PO + i, ui_get(U_PV + i));
 }
 static void ps_logic(int cmd)
@@ -1594,6 +1738,15 @@ static void ob_write(void)
     ob_name(); ln_clear(); ln_s(S_L_COORD); for (i = 0; i < 20 && ui_get(U_ONAME + i); i++) ln_c(ui_get(U_ONAME + i));
     if (ob_isbath() && ui_get(U_OX + 2) != ui_get(U_OO + 2)) { ln_s(S_L_ID); ln_n(ui_get(U_OX + 2), 1); }
     log_line();
+    for (i = 0; i < (ob_isbath() ? 3 : 2); i++) {
+        int k;
+        if (ui_get(U_OX + i) == ui_get(U_OO + i)) continue;
+        ln_clear(); for (k = 0; k < 14 && ui_get(U_ONAME + k); k++) ln_c(ui_get(U_ONAME + k));
+        ln_c(' '); ln_s(i == 0 ? S_J_X : i == 1 ? S_J_Y : S_ID);
+        if (i < 2) { ln_mm(ui_get(U_OO + i)); ln_c(0x2192); ln_mm(ui_get(U_OX + i)); }
+        else { ln_n(ui_get(U_OO + i), 1); ln_c(0x2192); ln_n(ui_get(U_OX + i), 1); }
+        slog_line(SJ_CHANGE);
+    }
     for (i = 0; i < 3; i++) ui_set(U_OO + i, ui_get(U_OX + i));
 }
 static void ob_name(void)
@@ -1681,7 +1834,7 @@ static void ag_logic(int cmd)
     case C_AG_SAVE:
         if (ag_busy()) break;
         cmd_send(-1, 0, R_SV);
-        log_s(S_L_FSAVE);
+        log_s(S_L_FSAVE); slog_line(SJ_CHANGE);
         ag_msg(S_G_SENT);
         break;
     case C_AG_REST:
@@ -1878,6 +2031,7 @@ static int pr_logic(void)
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST) { lg_logic(cmd); return 0; }
+    if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST) { sj_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
 
@@ -2032,6 +2186,9 @@ int MacroMain()
     GetMem(g_lh, @lgh@, 0, LHW * 2);
     g_lnew_n = 0; g_lh_dirty = 0;
     if (g_lh[0] != LH_MAGIC) { for (n = 0; n < LHW; n++) g_lh[n] = 0; g_lh[0] = LH_MAGIC; g_lh_dirty = 1; }
+    GetMem(g_sjh, @sjh@, 0, SJHW * 2);
+    g_snew_n = 0; g_sjh_dirty = 0;
+    if (g_sjh[0] != SJ_MAGIC) { for (n = 0; n < SJHW; n++) g_sjh[n] = 0; g_sjh[0] = SJ_MAGIC; g_sjh_dirty = 1; }
 
     cmd = g_ui[U_CMD];
     /* reagent ID is assigned automatically: ID = position number if the position has a name, else 0 */
@@ -2116,9 +2273,14 @@ int MacroMain()
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
     if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
+    if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
+        for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
     g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0;
     pr_logic();
+/*DEV{*/
+    sj_cmd_errors();
+/*}DEV*/
 
     /* panel memory first (screen updates at once), the controller after it */
     for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
@@ -2143,6 +2305,13 @@ int MacroMain()
         g_lh_dirty = 1;
     }
     if (g_lh_dirty) SetMem(g_lh, @lgh@, 0, LHW * 2);
+    for (n = 0; n < g_snew_n; n++) {      /* service journal: append to its ring */
+        SetMem(g_snew[n], @sj@, g_sjh[1] * LOGW, LOGW * 2);
+        g_sjh[1] = (u16)((g_sjh[1] + 1) % LOGN);
+        if (g_sjh[2] < LOGN) g_sjh[2]++;
+        g_sjh_dirty = 1;
+    }
+    if (g_sjh_dirty) SetMem(g_sjh, @sjh@, 0, SJHW * 2);
 /*DEV{*/
     /* pr_dev only: write the controller */
     if (g_rg_write) SetMem(g_reag, @reag@, 0, REAG_MAX * 2);     /* "Set" / "Yes" only */

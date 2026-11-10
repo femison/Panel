@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-unsigned short MEM[32][8000];
+unsigned short MEM[40][8000];
 int GetWord(int a,int off){return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
 void GetMem(void*d,int a,int off,int b){memcpy(d,&MEM[a][off],b);}
