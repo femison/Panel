@@ -113,7 +113,7 @@ def alarm_strip(bit, text, label, size=36, blink=False):
 
 main = open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read()
 _, mels, _ = elements(main)
-STATUS = [p for p in mels if STATUS_MARK in p]
+STATUS = [p for p in mels if STATUS_MARK in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380]   # bottom rows only (the header user name is gen:status too)
 assert STATUS, 'no gen:status elements in the main menu' 
 # emergency (lower), flood above it, and the emergency once more on top only in odd seconds: alone each strip is shown
 # all the time, both together take turns every second. The static text «Сушка» of the status rows is the text template.

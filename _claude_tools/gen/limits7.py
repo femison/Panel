@@ -39,7 +39,7 @@ def mark(p):
     return re.sub(r'<Comment>[^<]*</Comment>|<Comment/>', MARK, p, count=1)
 
 _, mels, _ = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())
-STATUS = [p for p in mels if 'gen:status' in p]
+STATUS = [p for p in mels if 'gen:status' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380]   # bottom rows only (the header user name is gen:status too)
 LAMP = [p for p in STATUS if '<MainAddress>10020</MainAddress>' in p and '<Text>' in p][0]
 LABEL = [p for p in STATUS if '<LabelContent>Сушка</LabelContent>' in p][0]
 shead, sels, stail = elements(open(os.path.join(SRC, SENSORS + '.wcfg'), encoding='utf-8-sig').read())

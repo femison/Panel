@@ -55,7 +55,7 @@ LINE = pick(lambda p: '<MainAddress>6120</MainAddress>' in p and '<OperationAttr
 _, pels, _ = elements(open(os.path.join(SRC, '1a463a6a-f7a4-48b9-b0da-4e7ebe52c4f3.wcfg'), encoding='utf-8-sig').read())
 RECT = [p for p in pels if p.startswith('<GraphicsBase i:type="RectangleInfo"') and '#FFE6EDF8' in p and 'gen:' not in p][0]
 _, mels, _ = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())
-STATUS = [p for p in mels if 'gen:status' in p]
+STATUS = [p for p in mels if 'gen:status' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380]   # bottom rows only (the header user name is gen:status too)
 
 def code(p, c):
     return re.sub(r'(<ConstSet><ConstSet><Constant i:type="a:double" xmlns:a="http://www.w3.org/2001/XMLSchema">)\d+(</Constant>)',
