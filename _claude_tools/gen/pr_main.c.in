@@ -1763,7 +1763,8 @@ static void ps_logic(int cmd)
         return;
     case C_PS_ASK:
         ui_set(U_QCH, ch ? 1 : 0);
-        ln_clear(); ln_s(ch ? S_P_Q1 : S_R_Q3); ln_out(U_PQ, MSGW);
+        /* not read yet (no answer from the controller so far): nothing to compare with */
+        ln_clear(); ln_s(ch ? S_P_Q1 : (ui_get(U_PRD) ? S_R_Q3 : S_P_NOTYET)); ln_out(U_PQ, MSGW);
         ln_clear(); ln_s(ch ? S_R_Q2 : S_P_Q4); ln_out(U_PQ + MSGW, MSGW);
         return;
     case C_PS_YES:
