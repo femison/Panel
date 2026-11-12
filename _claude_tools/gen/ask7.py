@@ -2,7 +2,7 @@
 
 The user pressed «Нет» on «Изменений нет. Выйти в главное меню?» and the panel left the page: «Нет» there means «exit
 without saving». Now the macro puts 1 / 0 into LW7944 (U_QCH, pr_main.c.in) when it builds the dialog text:
-- changes (bit 0 = 1): «Да» / «Нет» / «Отмена» as before;
+- changes (bit 0 = 1): «Да» / «Нет» («Отмена» removed 13.11 at the user's request);
 - no changes (bit 0 = 0): «Выйти» (actions of «Нет») and «Остаться» (actions of «Отмена»).
 Visibility condition FStudio «word LW7944, bit 0 = On / Off» (ConditionModel Word + BitOffset, as the alternating
 alarm strips gen:flood). New buttons marked gen:ask, the old three get the condition. Running it again gives the same.
@@ -69,19 +69,24 @@ shutil.rmtree(os.path.dirname(os.path.dirname(OUT)), ignore_errors=True)
 os.makedirs(OUT)
 for uid in POPUPS:
     head, els, tail = elements(open(os.path.join(SRC, uid + '.wcfg'), encoding='utf-8-sig').read())
+    # «Отмена» was removed on 13.11 (user); on a second run the «Остаться» made from it is the template
+    stay_src = [p for p in els if '<Text>Остаться</Text>' in p]
     els = [p for p in els if MARK not in p]
     btn = {t: i for i, p in enumerate(els) for t in ('Да', 'Нет', 'Отмена') if '<Text>%s</Text>' % t in p}
-    assert len(btn) == 3, (uid, btn)
-    for t, i in btn.items():
-        els[btn[t]] = set_vis(els[i], True)
-    x_no = float(re.search(r'<X>([\d.]+)</X>', els[btn['Нет']]).group(1))
-    x_yes = float(re.search(r'<X>([\d.]+)</X>', els[btn['Да']]).group(1))
-    x_cn = float(re.search(r'<X>([\d.]+)</X>', els[btn['Отмена']]).group(1))
-    gap = (x_cn - x_yes) / 4                            # two buttons centred under the text
+    assert 'Да' in btn and 'Нет' in btn, (uid, btn)
+    if 'Отмена' in btn:
+        stay_src = [els[btn['Отмена']].replace('<Text>Отмена</Text>', '<Text>Остаться</Text>')]
+    assert stay_src
+    x_yes = 17.0
+    gap = (447.0 - x_yes) / 4                           # two buttons centred under the text (old columns 17 / 447)
+    for t in ('Да', 'Нет'):
+        els[btn[t]] = place(set_vis(els[btn[t]], True), round(x_yes + gap if t == 'Да' else 447.0 - gap, 2))
     exit_ = place(set_vis(els[btn['Нет']].replace('<Text>Нет</Text>', '<Text>Выйти</Text>'), False), round(x_yes + gap, 2))
-    stay = place(set_vis(els[btn['Отмена']].replace('<Text>Отмена</Text>', '<Text>Остаться</Text>'), False), round(x_cn - gap, 2))
+    stay = place(set_vis(stay_src[0], False), round(447.0 - gap, 2))
+    if 'Отмена' in btn:
+        del els[btn['Отмена']]
     z = max(int(v) for v in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))) + 1
     cid = max(int(v) for v in re.findall(r'<ComponentId>(\d+)</ComponentId>', ''.join(els))) + 1
     els += [fresh(exit_, z, cid), fresh(stay, z + 1, cid + 1)]
     open(os.path.join(OUT, uid + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
-    print('%s: Да/Нет/Отмена when LW%d.0 = 1, Выйти/Остаться when 0' % (uid[-4:], LW))
+    print('%s: Да/Нет when LW%d.0 = 1, Выйти/Остаться when 0' % (uid[-4:], LW))
