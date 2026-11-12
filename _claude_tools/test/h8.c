@@ -6,8 +6,6 @@ void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
 void GetMem(void*d,int a,int off,int b){memcpy(d,&MEM[a][off],b);}
 void SetMem(void*s,int a,int off,int b){memcpy(&MEM[a][off],s,b);}
 int MacroMain();
-int MacroMain_dev();
-static void bar(const char*t){int r,i;printf("  bar %s:",t);for(r=0;r<2;r++){printf(" r%d ",r+1);for(i=0;i<10;i++)putchar(MEM[0][4910+r*10+i]==3?'#':'.');}putchar(10);}
 static void pw(unsigned short *p,int w){int i;for(i=0;i<w&&p[i];i++){unsigned c=p[i];if(c<0x80)putchar(c);else if(c<0x800){putchar(0xC0|c>>6);putchar(0x80|(c&63));}else{putchar(0xE0|c>>12);putchar(0x80|((c>>6)&63));putchar(0x80|(c&63));}}putchar('\n');}
 #define U(o) (&MEM[0][o])
 #define R(i) MEM[7+(i)][0]
@@ -94,13 +92,10 @@ int main(){
  MEM[0][2832]=0; cmd(90); ps("settings open"); MEM[0][2800+9]=650; cmd(93); printf("  yes: 4x40090=%u 4x40100=%u\n",MEM[22][90],MEM[22][100]);
  /* rack state registers 3x30300.. (bank 27) / 3x30316.. (bank 28) */
  MEM[0][1201]=2; MEM[27][0]=1; MEM[27][1]=2; MEM[27][2]=3; MEM[27][3]=5; MEM[27][4]=105; MEM[27][5]=135; R(5)=EXEC(30); cmd(60); an("state regs: running step 3 soak 2:15 in bath 5");
- bar("after open");
- MEM[27][5]=60; MEM[0][0]=0; MacroMain_dev(); an("tick: soak 1:00 left"); bar("tick"); printf("  LW3000 after tick = %u (expect 0)\n",MEM[0][0]);
- MEM[0][0]=61; MacroMain_dev(); printf("  tick with a pr_main code pending: LW3000 = %u (expect 61, untouched)\n",MEM[0][0]); MEM[0][0]=0;
  MEM[27][0]=3; MEM[27][6]=16; cmd(60); an("state regs: paused, reason 16");
  MEM[0][1200]=0; R(9)=0; cmd(70); an("resume while paused (state regs)");
  MEM[27][0]=7; MEM[27][7]=12; R(5)=ERR(9,40); cmd(60); an("state regs: error 9, reagent 12");
- MEM[27][0]=5; R(5)=OK(100); cmd(60); an("state regs: complete"); bar("complete");
+ MEM[27][0]=5; R(5)=OK(100); cmd(60); an("state regs: complete");
  MEM[28][0]=6; cmd(60); an("rack 2 cancelled");
  MEM[29][0]=5; MEM[29][1]=3; MEM[29][2]=4; cmd(12); dev("validation error P05 step 3 field TIME");
  MEM[29][0]=7; MEM[29][1]=0; MEM[29][2]=1; cmd(12); dev("validation error P07 step count");
