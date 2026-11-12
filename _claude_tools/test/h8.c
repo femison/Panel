@@ -22,7 +22,7 @@ static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for
 static void rg(const char*t){int i;printf("=== RG %s\n",t);for(i=0;i<7;i++){printf("  [%u] ",MEM[0][2260+i]);pw(U(2270+i*56),28);printf("      ");pw(U(2270+i*56+28),28);}
  printf("  msg: ");pw(U(2670),40);}
 static void ag(const char*t){int i;printf("=== AG %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(3120+i*40),40);}printf("  msg: ");pw(U(3280),40);}
-static void ps(const char*t){int i;printf("=== PS %s\n  vals:",t);for(i=0;i<16;i++)printf(" %u",MEM[0][2800+i]);printf("\n  msg: ");pw(U(2840),40);}
+static void ps(const char*t){int i;printf("=== PS %s\n  vals:",t);for(i=0;i<21;i++)printf(" %u",MEM[0][2800+i]);printf("\n  msg: ");pw(U(2840),40);}
 static void lg(const char*t){int i;printf("=== LG %s  head=%u count=%u\n",t,MEM[26][1],MEM[26][2]);for(i=0;i<8;i++){printf("  ");pw(U(3330+i*40),40);}printf("  msg: ");pw(U(3650),40);}
 static void ob(const char*t){printf("=== OB %s\n  name: ",t);pw(U(2970),20);printf("  edit X=%u Y=%u ID=%u  dev X=%u Y=%u ID=%u step=%u\n  msg: ",MEM[0][2961],MEM[0][2962],MEM[0][2963],MEM[0][2964],MEM[0][2965],MEM[0][2966],MEM[0][2968]);pw(U(2990),40);}
 static void rk(const char*t){int i;printf("=== RK %s\n",t);for(i=0;i<10;i++){printf("  ");pw(U(3800+i*60),60);}printf("  msg: ");pw(U(4400),60);

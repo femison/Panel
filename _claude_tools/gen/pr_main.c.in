@@ -262,13 +262,13 @@
 #define U_RMSG   2670     /* 40: message */
 #define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
 /* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
-#define U_PV     2800     /* 16: values being edited (number inputs of the windows) */
-#define U_PO     2816     /* 16: values as read from / written to the controller */
+#define U_PV     2800     /* PAR_MAX: values being edited (number inputs of the windows, LW 5800..) */
+#define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
 #define U_PRD    2833     /* 1 = U_PO was read */
 #define U_PMSG   2840     /* 40: message */
 #define U_PQ     2880     /* 2 x 40: text of the popup B_81 (..2959) */
-#define PAR_MAX  16
+#define PAR_MAX  24
 /* object window B_82 (service "Baths and blocks"): objects 0..16 baths, 17-18 racks, 19 dryer, 20 washer */
 #define U_OBJ    2960     /* object index (set by the button of B_10) */
 #define U_OX     2961     /* 3: X, Y, reagent ID being edited */
@@ -346,13 +346,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 4920
+#define UIW 4950
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
-   75 racks page inputs, 89 service journal page */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89 };
+   75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -375,8 +375,9 @@ static int g_rg_write;        /* 1 = write g_reag to 4x40300.. (only by "Set" / 
 /* registers of the service pages: offset from 4x40000 (Modbus map), in the order of the window rows */
 static const unsigned char PAR_OFF[2][PAR_MAX] = {
     { 100, 101, 102, 103, 104, 105, 106, 107, 108, 90, 91, 92 },               /* settings */
-    { 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 24, 25, 93, 94, 95, 96 } };      /* parameters (+ page 2) */
-static const unsigned char PAR_N[2] = { 12, 16 };
+    { 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 24, 25,                          /* parameters, page 1 */
+      93, 94, 95, 96, 109, 110, 111, 112, 113 } };                              /* page 2 (+ 12.11: Z fill, dT, PID) */
+static const unsigned char PAR_N[2] = { 12, 21 };
 static int g_ps_write;        /* 1 = write the changed registers of page U_PPAGE */
 static int g_ob_write;        /* 1 = write X, Y (+ ID) of object U_OBJ */
 static int g_mv_write;        /* 1 = write g_mv to 4x41001..41003, then 0xFFFF to 4x41004 */
