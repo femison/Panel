@@ -263,6 +263,7 @@
 #define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
 /* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
 #define U_PV     2800     /* PAR_MAX: values being edited (number inputs of the windows, LW 5800..) */
+#define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
 #define U_PRD    2833     /* 1 = U_PO was read */
@@ -1713,6 +1714,7 @@ static void rg_logic(int cmd)
         rg_refresh(S_R_SET);
         return;
     case C_RG_ASK:
+        ui_set(U_QCH, ch ? 1 : 0);
         ln_clear(); ln_s(ch ? S_R_Q1 : S_R_Q3); ln_out(U_RQ, MSGW);
         ln_clear(); ln_s(ch ? S_R_Q2 : S_R_Q4); ln_out(U_RQ + MSGW, MSGW);
         return;
@@ -1759,6 +1761,7 @@ static void ps_logic(int cmd)
         if (ch) { ps_write(); ps_msg(S_R_SET); } else ps_msg(S_R_Q3);
         return;
     case C_PS_ASK:
+        ui_set(U_QCH, ch ? 1 : 0);
         ln_clear(); ln_s(ch ? S_P_Q1 : S_R_Q3); ln_out(U_PQ, MSGW);
         ln_clear(); ln_s(ch ? S_R_Q2 : S_P_Q4); ln_out(U_PQ + MSGW, MSGW);
         return;
@@ -1838,6 +1841,7 @@ static void ob_logic(int cmd)
         ob_write(); ob_msg(S_O_TAUGHT);
         return;
     case C_OB_ASK:
+        ui_set(U_QCH, ch ? 1 : 0);
         ln_clear(); ln_s(ch ? S_O_Q1 : S_R_Q3); ln_out(U_OQ, MSGW);
         ln_clear(); ln_s(ch ? S_R_Q2 : S_O_Q4); ln_out(U_OQ + MSGW, MSGW);
         return;
@@ -2132,6 +2136,7 @@ static int pr_logic(void)
         ed_save();
         break;
     case C_BACK_ASK:
+        ui_set(U_QCH, ui_get(U_DIRTY) ? 1 : 0);
         ln_clear();
         if (ui_get(U_DIRTY)) ln_s(S_Q_CHANGED); else ln_s(S_Q_EXIT);
         ln_out(U_POP, MSGW);
