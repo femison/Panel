@@ -55,8 +55,11 @@ def set_vis(p, on):
     assert n == 1
     return p
 
+SLOTS, BW, BFONT = (17, 180, 343, 506), 150, 22       # 4 button columns of the 666 px popup
+
 def place(p, X):
-    return re.sub(r'(<Position><Height>[^<]*</Height>.*?<X>)[^<]*(</X>)', r'\g<1>%s\2' % X, p, count=1)
+    p = re.sub(r'(<Position><Height>[^<]*</Height>.*?<Width>)[^<]*(</Width><X>)[^<]*(</X>)', r'\g<1>%s\g<2>%s\3' % (BW, X), p, count=1)
+    return re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>%d</FontSize>' % BFONT, p)
 
 def fresh(p, z, cid):
     p = re.sub(r'<UniqueId>[^<]*</UniqueId>', lambda m: '<UniqueId>%s</UniqueId>' % uuid.uuid4(), p)
@@ -77,12 +80,12 @@ for uid in POPUPS:
     if 'Отмена' in btn:
         stay_src = [els[btn['Отмена']].replace('<Text>Отмена</Text>', '<Text>Остаться</Text>')]
     assert stay_src
-    x_yes = 17.0
-    gap = (447.0 - x_yes) / 4                           # two buttons centred under the text (old columns 17 / 447)
-    for t in ('Да', 'Нет'):
-        els[btn[t]] = place(set_vis(els[btn[t]], True), round(x_yes + gap if t == 'Да' else 447.0 - gap, 2))
-    exit_ = place(set_vis(els[btn['Нет']].replace('<Text>Нет</Text>', '<Text>Выйти</Text>'), False), round(x_yes + gap, 2))
-    stay = place(set_vis(stay_src[0], False), round(447.0 - gap, 2))
+    # the panel still presses a hidden button under a visible one (13.11: «Остаться» acted as the hidden «Нет»),
+    # so the 4 buttons never overlap: «Да» / «Нет» in the middle, «Выйти» / «Остаться» at the sides
+    for t, X in (('Да', SLOTS[1]), ('Нет', SLOTS[2])):
+        els[btn[t]] = place(set_vis(els[btn[t]], True), X)
+    exit_ = place(set_vis(els[btn['Нет']].replace('<Text>Нет</Text>', '<Text>Выйти</Text>'), False), SLOTS[0])
+    stay = place(set_vis(stay_src[0], False), SLOTS[3])
     if 'Отмена' in btn:
         del els[btn['Отмена']]
     z = max(int(v) for v in re.findall(r'<ZIndex>(\d+)</ZIndex>', ''.join(els))) + 1
