@@ -61,8 +61,8 @@ RH = 31
 new = [pos(RECT, 8, 48, 783, 8 * RH + 8)]
 new += [line(UI + U_SJLINES + r * SJW, 23, 52 + r * RH, 757, RH, 17, ROW) for r in range(8)]
 new.append(line(UI + U_SJMSG, 18, 304, 767, 30, 16, MSG))
-new += [button('Фильтр', C_FILTER, 8, 340, 170), button('▲', C_UP, 184, 340, 90, size=22), button('▼', C_DOWN, 280, 340, 90, size=22),
-        button('На USB', C_USB, 376, 340, 180), button('Очистить', C_CLEAR, 562, 340, 180)]   # the back arrow is at x 753
+new += [button('Фильтр', C_FILTER, 8, 340, 140), button('▲', C_UP, 154, 340, 80, size=22), button('▼', C_DOWN, 240, 340, 80, size=22),
+        button('На USB', C_USB, 326, 340, 150), button('Очистить', C_CLEAR, 482, 340, 150)]   # «← Назад» (nav7) is at x 652..792
 
 head, els, tail = elements(open(os.path.join(SRC, PAGE + '.wcfg'), encoding='utf-8-sig').read())
 els = [p for p in els if MARK not in p]
