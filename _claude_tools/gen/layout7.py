@@ -67,23 +67,7 @@ for pre in PAGES:
     open(os.path.join(OUT, uid + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
     print('%s: %d rows, %d elements moved' % (uid[:8], len(rows), n))
 
-# «Анализ»: the 4 text lines of each rack panel (fonts 22/21/21/19 in lines of 30) were cut at the bottom,
-# «Продолжить» (font 22) was wider than its button
-uid = find(ANALYSIS)
-head, els, tail = elements(open(os.path.join(SRC, uid + '.wcfg'), encoding='utf-8-sig').read())
-n = 0
-for i, p in enumerate(els):
-    g = geom(p)
-    if 'gen:' in p or not 50 <= g['Y'] < 300:
-        continue
-    if kind(p) == 'NumericCharInfo' and g['Height'] < 35:
-        r = round((g['Y'] - 56) / 34)
-        els[i] = place(p, Y=55 + r * 34, h=32, font=(19, 17, 17, 16)[r]); n += 1
-    elif kind(p) == 'SwitchInfo' and re.search(r'<Text>(Выбрать|Запуск|Продолжить|Прервать)</Text>', p):
-        els[i] = place(p, font=19); n += 1
-assert n == 16, n
-open(os.path.join(OUT, uid + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
-print('Анализ: rack panel lines and buttons, %d elements' % n)
+# «Анализ»: rack panel lines and buttons — moved to progress7.py (lines 30 apart, progress bars, window timer)
 
 # message lines just above the status rows (Протоколы, редактор, выбор протокола, …): descenders went under the rows
 for f in sorted(os.listdir(SRC)):

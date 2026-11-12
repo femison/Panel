@@ -136,7 +136,8 @@
 #define C_AL_CANCEL  68
 #define C_AN_ASK     69   /* U_ANR = rack -> text for the confirmation window B_78 */
 #define C_AN_RESUME  70   /* U_ANR = rack -> PROTOCOL_RESUME              */
-#define C_AN_LAST    70
+#define C_AN_TICK    71   /* window timer of B_6 (every 2 s): pr_dev runs with LW3000 = 0 -> refresh, messages stay */
+#define C_AN_LAST    71
 #define C_RG_OPEN    80   /* reagent page: read 4x40300.. and show (main menu -> B_3) */
 #define C_RG_BACK    81   /* back from the window "Reagent N": show (cached controller IDs) */
 #define C_RG_SET     82   /* "Set": write the IDs to 4x40300.. */
@@ -318,6 +319,9 @@
 #define U_SJLINES 4470    /* LGROWS x SJW */
 #define SJW      48       /* the 7" page has room for 48 characters a row */
 #define U_SJMSG  4860     /* SJW: message (..4907) */
+/* progress bar of the racks on B_6: 2 x APBARN segments, 3 = done (green), 0 = not yet (grey) */
+#define U_APBAR  4910
+#define APBARN   10
 #define SJ_MAGIC 0x534A   /* header RW12990..: magic, head, count, last error of 7 command registers */
 #define SJHW     10
 #define SJ_ALARM  1       /* entry type (high byte of the minute word) */
@@ -345,13 +349,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 4910
+#define UIW 4950
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
-   75 racks page inputs, 89 service journal page */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89 };
+   75 racks page inputs, 89 service journal page, 98 progress bars of B_6 */
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1124,6 +1128,28 @@ static void ln_place(int p)           /* 1/2 home, 101..117 baths, 200 washer, 2
     else ln_c('-');
 }
 
+/* progress bar: done steps + done part of the soak of the current step (time left 3x30305 of the step time) */
+static void an_bar(int r, int sel)
+{
+    int n = 0, i, st, cnt, step, tm, left;
+    if (rs_ok() && sel < NSLOT) {
+        st = rs(r, 0);
+        cnt = g_st[sel * SLOTW + S_CNT];
+        step = rs(r, 2);
+        if (st == RS_DONE) n = APBARN;
+        else if ((rs_work(st) || st == RS_ERROR || st == RS_CANCEL) && cnt > 0 && step >= 1 && step <= cnt) {
+            long d;
+            tm = g_st[sel * SLOTW + S_STEP + (step - 1) * 4 + 2];
+            left = rs(r, 5);
+            d = (long)(step - 1) * APBARN * 1000L / cnt;
+            if (tm > 0 && left > 0 && left <= tm) d += (long)(tm - left) * APBARN * 1000L / ((long)tm * cnt);
+            n = (int)(d / 1000);
+            if (n > APBARN) n = APBARN;
+        }
+    }
+    for (i = 0; i < APBARN; i++) ui_set(U_APBAR + r * APBARN + i, i < n ? 3 : 0);
+}
+
 static void an_panel(int r)
 {
     int sel = an_sel(r), t;
@@ -1164,6 +1190,7 @@ static void an_panel(int r)
         ln_s(S_STEPSN); ln_n(g_st[sel * SLOTW + S_CNT], 1); ln_s(S_A_ABOUT); ln_dur(proto_time(g_st + sel * SLOTW));
     }
     an_line(r, 2);
+    an_bar(r, sel);
 }
 
 static void an_status_msg(int r)       /* line 3 on refresh: error / resume / cancel state */
@@ -1311,10 +1338,12 @@ static void an_resume(int r)
 static void an_logic(int cmd)
 {
     int r = ui_get(U_ANR) ? 1 : 0, n;
-    if (cmd != C_AN_START) ui_set(U_APEND, 0);
+    if (cmd != C_AN_START && cmd != C_AN_TICK) ui_set(U_APEND, 0);
     switch (cmd) {
     case C_AN_OPEN:
         an_status_msg(0); an_status_msg(1);
+        break;
+    case C_AN_TICK:                    /* timer: panels and bars only, the message lines stay */
         break;
     case C_AN_CHOOSE:
         ui_set(U_ALCUR, an_sel(r));
@@ -1922,7 +1951,7 @@ static void rk_logic(int cmd)
 static int is_devcmd(int c)
 {
     return c == C_TODEV || c == C_FROMDEV || (c >= C_DEV_OPEN && c <= C_DEV_LAST) ||
-           c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
+           c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME || c == C_AN_TICK ||
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
            (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
@@ -2197,7 +2226,11 @@ int MacroMain()
     if (g_ui[U_NREAG] != i) ui_set(U_NREAG, i);
     for (n = 0; n < NREG; n++) { g_cv[n] = g_ui[U_CVOK] ? g_ui[U_CVC + n] : 0; g_cw[n] = -1; }
     g_dev_one = -1;
-    if (!cmd_allowed(cmd)) { g_ui[U_CMD] = 0; SetWord(@ui@, 0, 0); return 0; }
+/*DEV{*/
+    if (cmd == 0) cmd = g_ui[U_CMD] = C_AN_TICK;    /* the window timer of B_6 runs pr_dev without a code */
+/*}DEV*/
+    /* not this macro's code: leave LW3000 alone (a button may have just written it for the other macro) */
+    if (!cmd_allowed(cmd)) return 0;
 /*DEV{*/
     /* pr_dev only: read the controller */
     if (cmd == C_FROMDEV && g_ui[U_PEND] == C_FROMDEV && g_ui[U_PENDS] == 0) {
@@ -2211,14 +2244,14 @@ int MacroMain()
             for (n = 0; n < 3; n++) g_uid[U_VERR + n] = 1;
         }
     }
-    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
         GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);          /* rack state registers */
         GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
         g_ui[U_RSOK] = 1;
         for (n = 0; n <= 2 * RSW; n++) g_uid[U_RSC + n] = 1;
     }
-    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
         g_cv[R_P1] = GetWord(@an1_proto@, 0); g_cv[R_P2] = GetWord(@an2_proto@, 0);
         g_cv[R_RR] = GetWord(@rs_rack@, 0); g_cv[R_RC] = GetWord(@rs_cmd@, 0);
         g_cv[R_CR] = GetWord(@cn_rack@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
@@ -2268,7 +2301,7 @@ int MacroMain()
         g_ui[U_RKCV + 2] = (u16)GetWord(@rkc@, RKC_UNB);
         for (n = 0; n < 3; n++) g_uid[U_RKCV + n] = 1;
     }
-    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) log_racks();
 /*}DEV*/
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
@@ -2286,7 +2319,7 @@ int MacroMain()
     for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
     g_ui[U_CVOK] = 1;
     for (n = 0; n <= NREG; n++) g_uid[U_CVC + n] = 1;
-    g_uid[U_AREAD] = 1; g_uid[U_CMD] = 1; g_ui[U_CMD] = 0;
+    g_uid[U_AREAD] = 1; g_uid[U_CMD] = (cmd != C_AN_TICK); g_ui[U_CMD] = 0;
     for (i = 0; i < UIW; ) {              /* write back only changed words, in runs of <= UICH */
         if (!g_uid[i]) { i++; continue; }
         n = i;
