@@ -1247,7 +1247,7 @@ static int rg_diff(int p);
 
 static void an_start(int r)
 {
-    int sel = an_sel(r), k, t, p, miss = 0, nmiss = 0, mids[3], j, dup;
+    int sel = an_sel(r), k, t, p, miss = 0, nmiss = 0, mids[3], j, dup, upd = 0, o = 1 - r;
     u16 *sl;
     if (sel >= NSLOT || !(g_st[sel * SLOTW + S_FLG] & F_USED)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_CHOOSE); return; }
     if (an_busy(r)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_BUSY); return; }
@@ -1277,20 +1277,31 @@ static void an_start(int r)
         t = sl[S_STEP + k * 4]; p = sl[S_STEP + k * 4 + 1];
         if (t == T_REAG && reag_pos(p) >= 0 && rg_diff(reag_pos(p))) { ln_s(S_A_NOSET); miss = 1; }
     }
-    if (!miss && g_devslot_ok) {
+    /* the controller has another version of the protocol -> it is written before the start (this block only) */
+    if (g_devslot_ok) {
         for (k = 0; k < 4 + MAXST * 4; k++) {
             u16 want = (k == 0) ? sl[S_CNT] : (k < 4 ? 0 : sl[S_STEP + k - 4]);
-            if (g_devslot[k] != want) { ln_s(S_A_DIFF); miss = 1; break; }
+            if (g_devslot[k] != want) { upd = 1; break; }
         }
+    }
+    if (upd && an_busy(o) && (rs_ok() ? rs(o, 1) == sel + 1 : an_sel(o) == sel)) {
+        /* the other rack runs this protocol: its block must not change now */
+        ui_set(U_APEND, 0);
+        ln_clear(); ln_s(S_P); ln_n(sel + 1, 2); ln_s(S_A_M_OTHER); ln_n(o + 1, 1); an_line(r, 3);
+        return;
     }
     if (miss && !an_confirm(C_AN_START, r)) {
         ln_s(S_A_AGAIN); an_line(r, 3); return;
     }
     ui_set(U_APEND, 0);
+    if (upd) {                         /* written in MacroMain before the START registers */
+        fill_dev(sel); g_dev_one = sel;
+        ln_clear(); ln_s(S_L_TODEV1); ln_n(sel + 1, 2); log_line(); slog_line(SJ_CHANGE);
+    }
     if (r) cmd_send(R_P2, sel + 1, R_S2); else cmd_send(R_P1, sel + 1, R_S1);
     ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_START); ln_n(sel + 1, 2); ln_c(' ');
     ln_name(sl + S_NAME, NAMEW); log_line();
-    an_rmsg(r, S_A_M_STARTED);
+    an_rmsg(r, upd ? S_A_M_STARTW : S_A_M_STARTED);
 }
 
 static int an_running(int r) { return an_busy(r); }

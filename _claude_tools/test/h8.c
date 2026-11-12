@@ -96,6 +96,13 @@ int main(){
  MEM[0][1200]=0; R(9)=0; cmd(70); an("resume while paused (state regs)");
  MEM[27][0]=7; MEM[27][7]=12; R(5)=ERR(9,40); cmd(60); an("state regs: error 9, reagent 12");
  MEM[27][0]=5; R(5)=OK(100); cmd(60); an("state regs: complete");
+ /* start with another version of P02 in the controller: written before the start */
+ MEM[1][100]=99; MEM[27][0]=0; MEM[28][0]=1; MEM[28][1]=2; R(5)=OK(100); MEM[0][1200]=0; cmd(62); an("rack2 runs P02, rack1 start P02 differing -> refused");
+ printf("  dev block P02 cnt=%u (expect 99, not written)\n",MEM[1][100]);
+ MEM[28][0]=0; MEM[0][1200]=0; cmd(62); an("rack1 start P02 differing -> written + started"); cmd(62);
+ printf("  dev block P02 cnt=%u (expect panel count)  START1=%04X\n",MEM[1][100],R(5));
+ cmd(120); lg("journal after the auto write");
+
  MEM[28][0]=6; cmd(60); an("rack 2 cancelled");
  MEM[29][0]=5; MEM[29][1]=3; MEM[29][2]=4; cmd(12); dev("validation error P05 step 3 field TIME");
  MEM[29][0]=7; MEM[29][1]=0; MEM[29][2]=1; cmd(12); dev("validation error P07 step count");
