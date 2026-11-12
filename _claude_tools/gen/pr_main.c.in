@@ -1634,6 +1634,7 @@ static void lg_logic(int cmd)
     if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
     case C_LG_LOGIN:
+        if (!g_usr[0]) return;         /* "Login" with a wrong password: nobody logged in, no entry */
     case C_LG_LOGOUT:
         ln_clear(); ln_s(cmd == C_LG_LOGIN ? S_L_LOGIN : S_L_LOGOUT); ln_user(); log_line();
         return;
