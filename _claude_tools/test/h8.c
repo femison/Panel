@@ -17,7 +17,7 @@ static void pw(unsigned short *p,int w){int i;for(i=0;i<w&&p[i];i++){unsigned c=
 static void cmd(int c){MEM[0][0]=c;MacroMain();}
 static void dev(const char*t){int i;printf("=== DEV %s\n",t);for(i=0;i<4;i++){printf("  ");pw(U(1960+i*48),48);}printf("  msg: ");pw(U(2160),48);
  printf("  regs: VN=%u VC=%04X SV=%04X RS=%04X\n",R(0),R(1),R(2),R(3));}
-static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for(l=0;l<4;l++){printf("  r%d.%d ",r+1,l);pw(U(1220+r*120+l*30),30);}
+static void an(const char*t){int r,l;printf("=== AN %s\n",t);for(r=0;r<2;r++)for(l=0;l<4;l++){printf("  r%d.%d ",r+1,l);pw(U(1220+r*120+l*30),30);}for(r=0;r<2;r++){printf("  r%d.pct [",r+1);for(l=0;l<4;l++)putchar(MEM[0][4910+r*4+l]);printf("]\n");}
  printf("  regs: P1=%u S1=%04X P2=%u S2=%04X RR=%u RC=%04X CR=%u CC=%04X\n",R(4),R(5),R(6),R(7),R(8),R(9),R(10),R(11));}
 static void rg(const char*t){int i;printf("=== RG %s\n",t);for(i=0;i<7;i++){printf("  [%u] ",MEM[0][2260+i]);pw(U(2270+i*56),28);printf("      ");pw(U(2270+i*56+28),28);}
  printf("  msg: ");pw(U(2670),40);}

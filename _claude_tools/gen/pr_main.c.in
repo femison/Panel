@@ -318,6 +318,7 @@
 #define U_SJLINES 4470    /* LGROWS x SJW */
 #define SJW      48       /* the 7" page has room for 48 characters a row */
 #define U_SJMSG  4860     /* SJW: message (..4907) */
+#define U_APCT   4910     /* 2 x 4 characters: percent of the rack panels of B_6 ("  0%".."100%") */
 #define SJ_MAGIC 0x534A   /* header RW12990..: magic, head, count, last error of 7 command registers */
 #define SJHW     10
 #define SJ_ALARM  1       /* entry type (high byte of the minute word) */
@@ -345,7 +346,7 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 4910
+#define UIW 4920
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
@@ -1142,6 +1143,23 @@ static int an_pct(int r, int sel)
     return d > 99 ? 99 : (int)d;
 }
 
+/* big percent at the top right of the rack panel: "  0%" .. "100%" (4 characters, right aligned) */
+static void an_pctbox(int r, int sel, int t, u16 v)
+{
+    int pc = 0, i;
+    u16 b[4];
+    if (rs_ok()) {
+        if (rs(r, 0) == RS_DONE) pc = 100;
+        else if (rs_work(rs(r, 0))) { pc = an_pct(r, sel); if (pc < 0) pc = 0; }
+    } else if (t == CS_OK) pc = 100;
+    else if (t == CS_RUN && cs_prog(v) <= 100) pc = cs_prog(v);
+    b[3] = '%';
+    b[2] = (u16)('0' + pc % 10);
+    b[1] = pc >= 10 ? (u16)('0' + pc / 10 % 10) : ' ';
+    b[0] = pc >= 100 ? (u16)'1' : ' ';
+    for (i = 0; i < 4; i++) ui_set(U_APCT + r * 4 + i, b[i]);
+}
+
 static void an_panel(int r)
 {
     int sel = an_sel(r), t;
@@ -1171,9 +1189,7 @@ static void an_panel(int r)
     ln_clear();
     if (an_paused(r)) ln_s(S_A_PAUSEHINT);
     else if (rs_ok() && rs_work(rs(r, 0))) {          /* 25% step 3/7, phase, time left of the soak */
-        int pc = an_pct(r, sel);
-        if (pc >= 0) { ln_n(pc, 1); ln_c('%'); ln_c(' '); ln_s(S_SH_L); } else ln_s(S_SH);
-        ln_n(rs(r, 2), 1);
+        ln_s(S_SH); ln_n(rs(r, 2), 1);
         if (sel < NSLOT) { ln_c('/'); ln_n(g_st[sel * SLOTW + S_CNT], 1); }
         if (rs(r, 3) <= 5) { ln_c(' '); ln_s(PHTXT[rs(r, 3)]); }
         if (rs(r, 5)) { ln_c(' '); ln_mmss(rs(r, 5)); }
@@ -1184,6 +1200,7 @@ static void an_panel(int r)
         ln_s(S_STEPSN); ln_n(g_st[sel * SLOTW + S_CNT], 1); ln_s(S_A_ABOUT); ln_dur(proto_time(g_st + sel * SLOTW));
     }
     an_line(r, 2);
+    an_pctbox(r, sel, t, v);
 }
 
 static void an_status_msg(int r)       /* line 3 on refresh: error / resume / cancel state */
