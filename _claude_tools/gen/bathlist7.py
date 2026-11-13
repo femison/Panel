@@ -13,7 +13,7 @@ SRC = os.path.join(ROOT, 'HMI', 'Frame', 'Basic')
 OUT = os.path.join(TOOLS, 'out', 'HMI', 'Frame', 'Basic')
 src = open(os.path.join(TOOLS, 'gen', 'build_ui.py'), encoding='utf-8').read()
 BATH_WINDOWS = eval(re.search(r'BATH_WINDOWS\s*=\s*(\[.*?\])', src, re.S).group(1))
-RL, ITEMS, FONT = 1300, 8, 22
+RL, ITEMS, FONT = 1300, 8, 27                     # 22 had no Cyrillic glyphs (graphic font per size)
 
 def fix(p):
     c = re.search(r'<CharAddressInfo>.*?</CharAddressInfo>', p, re.S).group(0)
