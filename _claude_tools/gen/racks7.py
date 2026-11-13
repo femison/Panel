@@ -6,7 +6,7 @@
   unload into bath index 0..14 (41111 / 41112), each with «Выполнить» and the state of its command register;
 - «Обновить» = cmd 115 (reads everything), «Выполнить» = 116 / 117 / 118 (pr_main.c.in rk_logic, U_RK*).
 All elements are copies of the elements of the 7" page «Алгоритмы» (title, buttons, inputs, text lines), the status
-rows of the main menu are added; button «Штативы» on «Сервисный режим». Elements are marked gen:racks.
+rows of the main menu are added; button «Штативы» on «Сервисный режим» (removed 13.11 by noracks7.py — run it after this). Elements are marked gen:racks.
 The result goes to out/ (cleared first; out/fs2.s3db registers B_86); then install.py, status7.py, install.py."""
 import os, re, sys, shutil, uuid, sqlite3
 sys.stdout.reconfigure(encoding='utf-8')
