@@ -52,6 +52,13 @@
 #define U_SREAG  990   /* 7 x 30: reagent choices "ID n . name" (990..1199) */
 
 #define ROWW   40
+/* table columns inside a 40-word row (13.11): each column zero-terminated, own text field in the window */
+#define CN_W   4          /* ">01" */
+#define CL_NAME 4         /* list / chooser: name 4..21, steps 22..27, type / duration 28..39 */
+#define CL_STEPS 22
+#define CL_LAST 28
+#define CE_TIME 4         /* editor: time 4..13, operation 14..39 */
+#define CE_OP  14
 #define MSGW   40
 #define OPW    16
 #define RGW    30
@@ -692,15 +699,18 @@ static void list_refresh(void)
         ln_clear();
         if (n < NSLOT) {
             rd_slot(n, g_slot);
-            ln_c(n == sel ? '>' : ' ');
-            ln_n(n + 1, 2); ln_c(' '); ln_c(' ');
-            if (g_slot[S_FLG] & F_USED) {
-                ln_name(g_slot + S_NAME, NAMEW);
-                ln_s(S_SEP); ln_n(g_slot[S_CNT], 1); ln_s(S_STEPS);
-                if (g_slot[S_FLG] & F_BASE) ln_s(S_BASETAG);
-            } else {
-                ln_s(S_EMPTY);
-            }
+            ln_c(n == sel ? '>' : ' '); ln_n(n + 1, 2);
+            ln_out(U_LROWS + r * ROWW, CN_W);
+            ln_clear();
+            if (g_slot[S_FLG] & F_USED) ln_name(g_slot + S_NAME, NAMEW); else ln_s(S_EMPTY);
+            ln_out(U_LROWS + r * ROWW + CL_NAME, CL_STEPS - CL_NAME);
+            ln_clear();
+            if (g_slot[S_FLG] & F_USED) { ln_n(g_slot[S_CNT], 1); ln_s(S_STEPS); }
+            ln_out(U_LROWS + r * ROWW + CL_STEPS, CL_LAST - CL_STEPS);
+            ln_clear();
+            if ((g_slot[S_FLG] & F_USED) && (g_slot[S_FLG] & F_BASE)) ln_s(S_BASETAG + 2);
+            ln_out(U_LROWS + r * ROWW + CL_LAST, ROWW - CL_LAST);
+            continue;
         }
         ln_out(U_LROWS + r * ROWW, ROWW);
     }
@@ -905,13 +915,16 @@ static void ed_refresh(void)
     for (r = 0; r < EROWS; r++) {
         k = top + r;
         ln_clear();
-        if (mode != M_NONE && k < cnt) {
-            ln_c(k == cur ? '>' : ' ');
-            ln_n(k + 1, 2); ln_c(' '); ln_c(' ');
-            ln_n(g_buf[S_STEP + k * 4 + 2], 1); ln_s(S_SEC); ln_c(' '); ln_c(' ');
-            ln_step(g_buf[S_STEP + k * 4], g_buf[S_STEP + k * 4 + 1]);
-        } else if (mode == M_EDIT && k == cnt && cnt < MAXST) {
-            ln_c(' '); ln_n(k + 1, 2); ln_c(' '); ln_c(' '); ln_s(S_ADDROW);
+        if ((mode != M_NONE && k < cnt) || (mode == M_EDIT && k == cnt && cnt < MAXST)) {
+            ln_c(k == cur && k < cnt ? '>' : ' '); ln_n(k + 1, 2);
+            ln_out(U_EROWS + r * ROWW, CN_W);
+            ln_clear();
+            if (k < cnt) { ln_n(g_buf[S_STEP + k * 4 + 2], 1); ln_s(S_SEC); }
+            ln_out(U_EROWS + r * ROWW + CE_TIME, CE_OP - CE_TIME);
+            ln_clear();
+            if (k < cnt) ln_step(g_buf[S_STEP + k * 4], g_buf[S_STEP + k * 4 + 1]); else ln_s(S_ADDROW);
+            ln_out(U_EROWS + r * ROWW + CE_OP, ROWW - CE_OP);
+            continue;
         }
         ln_out(U_EROWS + r * ROWW, ROWW);
     }
@@ -1287,11 +1300,15 @@ static void al_refresh(void)
         i = top + r;
         if (i < cnt) {
             n = ui_get(U_ALMAP + i);
-            ln_c(n == cur ? '>' : ' ');
-            ln_n(n + 1, 2); ln_c(' '); ln_c(' ');
-            ln_name(g_st + n * SLOTW + S_NAME, NAMEW);
-            ln_s(S_SEP); ln_n(g_st[n * SLOTW + S_CNT], 1); ln_s(S_STEPS);
-            ln_s(S_SEP); ln_dur(proto_time(g_st + n * SLOTW));
+            ln_c(n == cur ? '>' : ' '); ln_n(n + 1, 2);
+            ln_out(U_ALROWS + r * ROWW, CN_W);
+            ln_clear(); ln_name(g_st + n * SLOTW + S_NAME, NAMEW);
+            ln_out(U_ALROWS + r * ROWW + CL_NAME, CL_STEPS - CL_NAME);
+            ln_clear(); ln_n(g_st[n * SLOTW + S_CNT], 1); ln_s(S_STEPS);
+            ln_out(U_ALROWS + r * ROWW + CL_STEPS, CL_LAST - CL_STEPS);
+            ln_clear(); ln_dur(proto_time(g_st + n * SLOTW));
+            ln_out(U_ALROWS + r * ROWW + CL_LAST, ROWW - CL_LAST);
+            continue;
         }
         ln_out(U_ALROWS + r * ROWW, ROWW);
     }
