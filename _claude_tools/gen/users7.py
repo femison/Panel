@@ -52,6 +52,12 @@ if not any(MARK in p for p in parts):
     parts[rights[0]:rights[0] + 1] = []
     parts = parts[:-1] + [parts[-1].split('</Graphicses>')[0]] + new + ['</Graphicses>' + parts[-1].split('</Graphicses>', 1)[1]] \
         if '</Graphicses>' in parts[-1] else parts + new
+# 13.11: «Admin (сервисный режим)» did not fit (centred text ran under the box and out of the window) -> «Права Admin», font 22
+for i, p in enumerate(parts):
+    if MARK in p and '<LabelContent>' in p:
+        p = re.sub(r'<LabelContent>[^<]*</LabelContent>', '<LabelContent>Права Admin</LabelContent>', p, count=1)
+        parts[i] = re.sub(r'<FontSize>\d+</FontSize>', '<FontSize>22</FontSize>', place(p, 468, 283, 240, 36))
+        parts[i] = parts[i].replace('<LeftRightPosition>Center</LeftRightPosition>', '<LeftRightPosition>Left</LeftRightPosition>').replace('<Alignment>Center</Alignment>', '<Alignment>Left</Alignment>')
 open(os.path.join(OUT, ADD + '.wcfg'), 'w', encoding='utf-8', newline='').write(''.join(parts))
 
 # ---- «Пользователи»: «Новый» starts with no rights (SRW422 = SRW423 = 0)
