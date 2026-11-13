@@ -195,6 +195,7 @@
 #define C_SJ_LAST   133
 #define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
 #define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
+#define C_LG_DATE   138   /* journal: show the entries of the date U_LGFD.U_LGFM (0 = any day / month) */
 #define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
 #define USB_DIR1 "/disk/usb1"
@@ -312,6 +313,9 @@
 #define U_AGMSG  3280     /* 40: message (..3319) */
 /* journal: ring of LOGN entries in RW6000.. (kept at power-off), header RW1992..1996 */
 #define U_LGTOP  3320     /* first shown entry, 0 = newest */
+#define U_LGFD   3321     /* date filter of the journal: day (0 = any), set by the number input LW6321 */
+#define U_LGFM   3322     /* month (0 = any), LW6322 */
+#define U_LGFON  3323     /* 1 = filter applied ("Show"), 0 = all ("All", opening from the main menu) */
 #define U_LGLINES 3330    /* LGROWS x 40 */
 #define U_LGMSG  3650     /* 40: message (..3689) */
 #define LGROWS   8
@@ -1668,23 +1672,41 @@ static int lg_usb(void)               /* number of entries written, -1 = no stic
     return n;
 }
 static int lg_count(void) { return g_lh[2] <= LOGN ? g_lh[2] : LOGN; }
+static u16 *lg_entry(int k) { return g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW; }   /* k = 0: newest */
+static int lg_match(const u16 *e)
+{
+    int d = ui_get(U_LGFD), m = ui_get(U_LGFM);
+    if (!ui_get(U_LGFON)) return 1;
+    return (!d || e[2] == d) && (!m || e[1] == m);
+}
+static int lg_fcount(void) { int k, c = 0, n = lg_count(); for (k = 0; k < n; k++) c += lg_match(lg_entry(k)); return c; }
 static void lg_refresh(const u16 *msg)
 {
-    int r, k, i, n = lg_count(), top = ui_get(U_LGTOP);
+    int r, k, i, n = lg_fcount(), all = lg_count(), top = ui_get(U_LGTOP), j = 0;
     u16 *e;
+    k = 0;
     for (r = 0; r < LGROWS; r++) {
         ln_clear();
-        k = top + r;
-        if (k < n) {
-            e = g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW;   /* k = 0: newest */
+        while (k < all && !lg_match(lg_entry(k))) k++;          /* r-th entry of the page among the matching ones */
+        while (j < top && k < all) { k++; j++; while (k < all && !lg_match(lg_entry(k))) k++; }
+        if (k < all) {
+            e = lg_entry(k);
             ln_n(e[2], 2); ln_c('.'); ln_n(e[1], 2); ln_c(' '); ln_n(e[3], 2); ln_c(':'); ln_n(e[4], 2); ln_c(' ');
             for (i = 0; i < LOGTXT && e[5 + i]; i++) ln_c(e[5 + i]);
+            k++;
         }
         ln_out(U_LGLINES + r * MSGW, MSGW);
     }
     ln_clear();
+    if (ui_get(U_LGFON)) {             /* "Date dd.mm: " before the counter */
+        ln_s(S_L_DATE);
+        if (ui_get(U_LGFD)) ln_n(ui_get(U_LGFD), 2); else ln_s(S_L_ANY2);
+        ln_c('.');
+        if (ui_get(U_LGFM)) ln_n(ui_get(U_LGFM), 2); else ln_s(S_L_ANY2);
+        ln_c(':'); ln_c(' ');
+    }
     if (msg) ln_s(msg);
-    else if (!n) ln_s(S_L_EMPTY);
+    else if (!n) ln_s(ui_get(U_LGFON) ? S_L_NODATE : S_L_EMPTY);
     else { ln_s(S_L_CNT); ln_n(top + 1, 1); ln_c('-'); ln_n(top + LGROWS < n ? top + LGROWS : n, 1); ln_s(S_L_OF); ln_n(n, 1); }
     ln_out(U_LGMSG, MSGW);
 }
@@ -1777,7 +1799,7 @@ static void ur_tick(void)               /* users page timer: result of a pending
 
 static void lg_logic(int cmd)
 {
-    int top = ui_get(U_LGTOP), n = lg_count();
+    int top = ui_get(U_LGTOP), n = lg_fcount();
     if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
     case C_LG_TICK:                    /* the login may take a moment: check again every tick, give up after ~4 s */
@@ -1808,7 +1830,8 @@ static void lg_logic(int cmd)
         lg_clear();
         ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_s(S_L_USBCLRD); ln_out(U_LGMSG, MSGW);
         return;
-    case C_LG_OPEN: top = 0; break;
+    case C_LG_OPEN: top = 0; ui_set(U_LGFON, 0); break;          /* main menu / "All": all entries */
+    case C_LG_DATE: top = 0; ui_set(U_LGFON, 1); break;
     case C_LG_UP: top = top >= LGROWS ? top - LGROWS : 0; break;
     case C_LG_DOWN: if (top + LGROWS < n) top += LGROWS; break;
     case C_LG_CLEAR:
@@ -2242,7 +2265,7 @@ static int pr_logic(void)
     if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
-    if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK) { lg_logic(cmd); return 0; }
+    if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
         rl_build();
         for (n = 0; n < NBATH; n++) {
@@ -2501,7 +2524,7 @@ int MacroMain()
     }
     if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
 /*}DEV*/
-    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
+    if (((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_DATE) && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
     if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
     g_ur_dirty = 0;
