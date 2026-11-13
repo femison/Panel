@@ -146,7 +146,7 @@ int main(){
    MEM[0][3] = 1; cmd(4); printf("=== columns: editor of P02\n");
    for (r = 0; r < 3; r++) { printf("  ["); pw(U(500+r*40),4); printf("  |"); pw(U(504+r*40),10); printf("  |"); pw(U(514+r*40),26); } }
  MEM[24][2] = 29; MEM[31][0] = 'x'; MEM[31][1] = 0; cmd(124); cmd(124);   /* two entries of 29.10 */
- MEM[0][3321] = 29; MEM[0][3322] = 10; cmd(138); lg("filter 29.10");
+ MEM[0][3321] = 29; MEM[0][3322] = 10; cmd(138); lg("filter 29.10"); cmd(126); printf("  usb of the selection: "); pw(U(3650), 40);
  MEM[0][3321] = 28; MEM[0][3322] = 0; cmd(138); lg("filter 28.**");
  MEM[0][3321] = 1; MEM[0][3322] = 1; cmd(138); lg("filter 01.01 (nothing)");
  cmd(120); lg("all again");

@@ -1643,7 +1643,8 @@ static void fput_c(FILE *f, unsigned c)  /* UTF-16 code -> UTF-8 */
     else { fputc((int)(0xE0 | (c >> 12)), f); fputc((int)(0x80 | ((c >> 6) & 63)), f); fputc((int)(0x80 | (c & 63)), f); }
 }
 static int lg_count(void);
-static int lg_usb(void)               /* number of entries written, -1 = no stick / write error */
+static int lg_match(const u16 *e);
+static int lg_usb(int filt)           /* number of entries written, -1 = no stick / write error; filt: only the selected date */
 {
     static const char *const dirs[2] = { USB_DIR1, USB_DIR2 };
     char path[96];
@@ -1652,15 +1653,21 @@ static int lg_usb(void)               /* number of entries written, -1 = no stic
     u16 *e;
     const u16 *h;
     for (d = 0; d < 2 && !f; d++) {
-        sprintf(path, "%s/ONI_journal_%04u%02u%02u_%02u%02u.csv", dirs[d], g_clk[0], g_clk[1], g_clk[2], g_clk[3], g_clk[4]);
+        if (filt)   /* ..._date1311.csv: day and month of the selection, 00 = any */
+            sprintf(path, "%s/ONI_journal_%04u%02u%02u_%02u%02u_date%02u%02u.csv", dirs[d], g_clk[0], g_clk[1], g_clk[2], g_clk[3], g_clk[4],
+                    (unsigned)ui_get(U_LGFD), (unsigned)ui_get(U_LGFM));
+        else
+            sprintf(path, "%s/ONI_journal_%04u%02u%02u_%02u%02u.csv", dirs[d], g_clk[0], g_clk[1], g_clk[2], g_clk[3], g_clk[4]);
         f = fopen(path, "wb");
     }
     if (!f) return -1;
     fputs("\xEF\xBB\xBF", f);       /* BOM: Excel opens the file as UTF-8 */
     for (h = S_L_CSVHDR; *h; h++) fput_c(f, *h);
     fputs("\r\n", f);
-    for (k = n - 1; k >= 0; k--) {    /* oldest first */
+    for (k = n - 1, d = 0; k >= 0; k--) {    /* oldest first */
         e = g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW;
+        if (filt && !lg_match(e)) continue;
+        d++;
         fprintf(f, "%02u.%02u.%04u;%02u:%02u;", e[2], e[1], e[0], e[3], e[4]);
         for (i = 0; i < LOGTXT && e[5 + i]; i++) fput_c(f, e[5 + i]);
         fputs("\r\n", f);
@@ -1669,7 +1676,7 @@ static int lg_usb(void)               /* number of entries written, -1 = no stic
 #ifndef USB_NO_SYNC
     system("sync");                   /* the stick may be pulled out right after the message */
 #endif
-    return n;
+    return d;
 }
 static int lg_count(void) { return g_lh[2] <= LOGN ? g_lh[2] : LOGN; }
 static u16 *lg_entry(int k) { return g_lall + ((g_lh[1] + LOGN - 1 - k) % LOGN) * LOGW; }   /* k = 0: newest */
@@ -1817,15 +1824,15 @@ static void lg_logic(int cmd)
         ln_clear(); ln_s(S_L_LOGOUT); ln_user(); log_line();
         g_usr_clear = 1;               /* SRW434 := empty, so a later wrong password does not find the old name */
         return;
-    case C_LG_USB:
-        n = lg_usb();
+    case C_LG_USB:                     /* with a date selection: only its entries */
+        n = lg_usb(ui_get(U_LGFON));
         if (n < 0) { lg_refresh(S_L_NOUSB); return; }
         ln_clear(); ln_s(S_L_USB); ln_n(n, 1); log_line();
         ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_out(U_LGMSG, MSGW);
         return;
     case C_LG_USBCLR:
         if (!confirm(C_LG_USBCLR, 0)) { lg_refresh(S_L_USBCONF); return; }
-        n = lg_usb();
+        n = lg_usb(0);                 /* the whole journal is cleared, so the whole journal is written */
         if (n < 0) { lg_refresh(S_L_NOUSB); return; }
         lg_clear();
         ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_s(S_L_USBCLRD); ln_out(U_LGMSG, MSGW);
