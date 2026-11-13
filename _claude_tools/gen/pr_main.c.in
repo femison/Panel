@@ -1453,9 +1453,24 @@ static void an_logic(int cmd)
         if (n < ui_get(U_ALCNT)) ui_set(U_ALCUR, ui_get(U_ALMAP + n));
         al_refresh();
         return;
-    case C_AL_OK:
+    case C_AL_OK:                      /* pr_dev: the chosen protocol is written into the controller at once */
         if (an_busy(r)) an_rmsg(r, S_A_M_BUSY);
-        else if (ui_get(U_ALCUR) < NSLOT) { an_setsel(r, ui_get(U_ALCUR)); an_rmsg(r, S_A_M_READY); }
+        else if (ui_get(U_ALCUR) < NSLOT) {
+            int o = 1 - r;
+            n = ui_get(U_ALCUR);
+            an_setsel(r, n);
+            if (!validate(g_st + n * SLOTW, n)) {
+                ln_clear();
+                if (g_err_step >= 0) { ln_s(S_A_BADSTEP); ln_n(g_err_step + 1, 1); } else ln_s(S_A_BADPROTO);
+                an_line(r, 3);
+            } else if (an_busy(o) && (rs_ok() ? rs(o, 1) == n + 1 : an_sel(o) == n)) {
+                an_rmsg(r, S_A_M_READY);   /* the other rack runs it: its block is already in the controller */
+            } else {
+                fill_dev(n); g_dev_one = n;    /* written in MacroMain (pr_dev) */
+                ln_clear(); ln_s(S_L_TODEV1); ln_n(n + 1, 2); log_line(); slog_line(SJ_CHANGE);
+                an_rmsg(r, S_A_M_LOADED);
+            }
+        }
         break;
     case C_AL_CANCEL:
         break;
@@ -2168,7 +2183,7 @@ static int is_devcmd(int c)
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
            (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
-           (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_OPEN || c == C_BT_BACK;
+           (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_OPEN || c == C_BT_BACK || c == C_AL_OK;
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 

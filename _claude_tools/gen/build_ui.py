@@ -103,7 +103,7 @@ def a_window(wid, functype=None):
     return ('<SwitchActionBase i:type="WindowOperSwitchAction">%s<Function>Window</Function>'
             '<IsAutoPopupPasswordWindow>true</IsAutoPopupPasswordWindow><Window>%s</Window></SwitchActionBase>') % (ft, wid)
 
-DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 135, 136}   # must match is_devcmd() in pr_main.c.in
+DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 67, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 135, 136}   # must match is_devcmd() in pr_main.c.in
 
 def cmd(code, *extra_before):
     """actions: [extra words] + cmd word + macro (pr_dev for commands that talk to the controller)"""
