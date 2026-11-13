@@ -29,10 +29,16 @@ os.makedirs(OUT)
 
 head, els, tail = elements(open(os.path.join(SRC, LOGIN + '.wcfg'), encoding='utf-8-sig').read())
 iv = [i for i, p in enumerate(els) if text(p) == 'Войти' and 'SwitchInfo' in p[:60]][0]
-tomenu = [p for p in els if text(p) == 'В главное меню'][0]
-COND = re.search(r'<ConditionControl>.*?</ConditionControl>', tomenu, re.S).group(0)
+tomenu = [p for p in els if text(p) == 'В главное меню']
+if tomenu:                                 # first run: take the condition and the actions from «В главное меню»
+    tomenu = tomenu[0]
+    COND = re.search(r'<ConditionControl>.*?</ConditionControl>', tomenu, re.S).group(0)
+    acts = re.search(r'<ActionList>(.*)</ActionList>', tomenu, re.S).group(1)
+else:                                      # the button is gone (13.11): «Войти» already has them, COND from the menu
+    _, mels, _ = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())
+    COND = re.search(r'<ConditionControl>.*?</ConditionControl>', [p for p in mels if text(p) == 'Реагенты'][0], re.S).group(0)
+    acts = re.search(r'<ActionList>(.*)</ActionList>', els[iv], re.S).group(1)
 assert '<MainAddress>434</MainAddress>' in COND
-acts = re.search(r'<ActionList>(.*)</ActionList>', tomenu, re.S).group(1)
 # 13.11: no window switch on «Войти» (a wrong password opened the menu too): only cmd 124 + pr_main; the macro writes
 # the main menu number into LW7945 when SRW434 is not empty, PLC control «switch base window» does the rest
 acts = re.sub(r'<SwitchActionBase i:type="WindowOperSwitchAction">.*?</SwitchActionBase>', '', acts, flags=re.S)
@@ -41,6 +47,7 @@ els[iv] = re.sub(r'<SwitchActionBase i:type="WindowOperSwitchAction">(?:(?!</Swi
                  '', els[iv], flags=re.S)
 if 'XMLSchema">124<' not in els[iv]:
     els[iv] = re.sub(r'</ActionList>', lambda m: acts + '</ActionList>', els[iv], count=1)
+els = [p for p in els if text(p) != 'В главное меню']   # 13.11: the user asked to remove it
 open(os.path.join(OUT, LOGIN + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
 
 head, els, tail = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())
