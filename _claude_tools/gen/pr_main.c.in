@@ -166,6 +166,8 @@
 #define C_OB_ASK    108   /* exit: text of the popup B_83 */
 #define C_OB_YES    109   /* B_83 "Yes": write if changed */
 #define C_OB_LAST   109
+#define C_OB_ZP     141   /* manipulator one step Z+, Z- (absolute move, X / Y unchanged; pr_dev) */
+#define C_OB_ZM     142
 #define C_AG_OPEN   110   /* "Algorithms": open / refresh (reads the command registers) */
 #define C_AG_VAL    111   /* PROTOCOL_VALIDATE(U_AGN) of the protocols in the controller RAM */
 #define C_AG_SAVE   112   /* PROTOCOL_SAVE */
@@ -2017,14 +2019,17 @@ static void ob_name(void)
     else ln_s(o == 19 ? S_O_DRY : S_O_WASH);
     ln_out(U_ONAME, 20);
 }
-static void ob_move(int x, int y)     /* absolute move to x, y with the current Z (pr_dev: g_mpos read) */
+static void ob_move3(int x, int y, int z)   /* absolute move to x, y, z (pr_dev: g_mpos read) */
 {
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    g_mv[0] = (u16)x; g_mv[1] = (u16)y; g_mv[2] = g_mpos[2];
+    if (z < 0) z = 0;
+    if (z > 65535) z = 65535;
+    g_mv[0] = (u16)x; g_mv[1] = (u16)y; g_mv[2] = (u16)z;
     g_mv_write = 1;
     ob_msg(S_O_MOVE);
 }
+static void ob_move(int x, int y) { ob_move3(x, y, g_mpos[2]); }   /* with the current Z */
 static void ob_logic(int cmd)
 {
     int st = ui_get(U_OSTEP), ch = ob_changed();
@@ -2042,6 +2047,8 @@ static void ob_logic(int cmd)
     case C_OB_XP: ob_move((int)g_mpos[0] + st, g_mpos[1]); return;
     case C_OB_YP: ob_move(g_mpos[0], (int)g_mpos[1] + st); return;
     case C_OB_YM: ob_move(g_mpos[0], (int)g_mpos[1] - st); return;
+    case C_OB_ZP: ob_move3(g_mpos[0], g_mpos[1], (int)g_mpos[2] + st); return;
+    case C_OB_ZM: ob_move3(g_mpos[0], g_mpos[1], (int)g_mpos[2] - st); return;
     case C_OB_GOTO: ob_move(ui_get(U_OX), ui_get(U_OX + 1)); return;
     case C_OB_TEACH:
         ui_set(U_OX, g_mpos[0]); ui_set(U_OX + 1, g_mpos[1]);
@@ -2185,7 +2192,7 @@ static int is_devcmd(int c)
            c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
-           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
+           (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || c == C_OB_ZP || c == C_OB_ZM || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
            (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_OPEN || c == C_BT_BACK || c == C_AL_OK;
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
@@ -2287,7 +2294,7 @@ static int pr_logic(void)
     if (cmd >= C_AN_OPEN && cmd <= C_AN_LAST) { storage_init(); an_logic(cmd); return 0; }
     if (cmd >= C_RG_OPEN && cmd <= C_RG_LAST) { rg_logic(cmd); return 0; }
     if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
-    if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
+    if ((cmd >= C_OB_OPEN && cmd <= C_OB_LAST) || cmd == C_OB_ZP || cmd == C_OB_ZM) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
@@ -2535,7 +2542,7 @@ int MacroMain()
         for (i = 0; i < 3; i++) { g_ui[U_OX + i] = g_ui[U_OO + i]; g_uid[U_OX + i] = 1; g_uid[U_OO + i] = 1; }
         g_ui[U_ORD] = 1; g_uid[U_ORD] = 1;
     }
-    if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
+    if ((cmd >= C_OB_XM && cmd <= C_OB_TEACH) || cmd == C_OB_ZP || cmd == C_OB_ZM) GetMem(g_mpos, @pos@, 0, 6);
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) GetMem(g_bath, @bath@, 0, NBATH * 2);   /* reagent IDs of the baths */
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) {   /* page Racks: racks, validation error, load / unload commands */

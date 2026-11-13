@@ -77,7 +77,7 @@ int main(){
  MEM[22][50]=1200; MEM[22][51]=340; MEM[22][205]=3; MEM[23][0]=1000; MEM[23][1]=500; MEM[23][2]=80;
  MEM[0][2960]=5; cmd(100); ob("bath 6 open");
  MEM[0][2968]=25; cmd(103); ob("X+ step 2.5 mm"); printf("  mv: %u %u %u cmd=%04X\n",MEM[19][0],MEM[19][1],MEM[19][2],MEM[19][3]);
- cmd(102); printf("  X-: mv %u\n",MEM[19][0]); MEM[23][1]=10; cmd(105); printf("  Y- below 0: mv Y %u\n",MEM[19][1]);
+ cmd(102); printf("  X-: mv %u\n",MEM[19][0]); MEM[23][1]=10; cmd(105); printf("  Y- below 0: mv Y %u\n",MEM[19][1]); MEM[23][2]=100; cmd(141); printf("  Z+: mv %u %u %u\n",MEM[19][0],MEM[19][1],MEM[19][2]); MEM[23][2]=10; cmd(142); printf("  Z- below 0: mv Z %u\n",MEM[19][2]);
  cmd(107); ob("teach"); printf("  4x40050=%u 4x40051=%u ID=%u\n",MEM[22][50],MEM[22][51],MEM[22][205]);
  MEM[0][2961+2]=7; cmd(108); printf("  ask: "); pw(U(3030),40); cmd(109); printf("  yes: ID 4x40205=%u\n",MEM[22][205]);
  MEM[0][2960]=18; cmd(100); ob("rack 2 open"); MEM[0][2961]=4321; cmd(101); printf("  save: 4x40032=%u 4x40033=%u 4x40217=%u\n",MEM[22][32],MEM[22][33],MEM[22][217]);
