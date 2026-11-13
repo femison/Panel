@@ -2,8 +2,8 @@
 
 System window «Новый» (Add user privilege, 9c4fe661): the button «Права» (it opened «Setup privilege» with 32 unlabeled
 boxes) is replaced by one box «Admin (сервисный режим)» — a copy of the system box of permission 16 (SRW422 bit 15,
-FuncType Switch, lamp by the same bit). No tick = operator (any logged-in user), tick = Admin («Сервисный режим»,
-journal «Очистить»). «Новый» on «Пользователи» (B_14) first writes 0 into SRW422 / SRW423, so a new user starts as operator.
+FuncType Switch, lamp by the same bit). No tick = operator (right 1: FStudio refuses a user without rights), tick = Admin (rights 1 + 16) («Сервисный режим»,
+journal «Очистить»). «Новый» on «Пользователи» (B_14) first writes 1 into SRW422 and 0 into SRW423, so a new user starts as operator.
 Source is the project (HMI/); result in out/ (cleared first), then install.py. Running it again changes nothing."""
 import os, re, sys, shutil, uuid, glob
 sys.stdout.reconfigure(encoding='utf-8')
@@ -71,5 +71,13 @@ for i, p in enumerate(parts):
     if txt(p) == 'Новый' and 'SwitchInfo' in p[:60] and '<MainAddress>422</MainAddress>' not in p:
         parts[i] = re.sub(r'<ActionList>', lambda m: '<ActionList>' + srw(422) + srw(423), p, count=1)
 assert sum(txt(p) == 'Новый' and '<MainAddress>422</MainAddress>' in p for p in parts) == 1
+# 13.11: FStudio refuses a user without any right («Operation failed», code 9) -> an operator gets right 1 («Разрешения1»,
+# SRW422 bit 0): «Новый» writes SRW422 = 1; the box «Права Admin» adds bit 15 (right 16)
+for i, p in enumerate(parts):
+    if txt(p) == 'Новый' and 'SwitchInfo' in p[:60]:
+        acts = re.findall(r'<SwitchActionBase i:type="WordSwitchAction">.*?</SwitchActionBase>', p, re.S)
+        a422 = [a for a in acts if '<MainAddress>422</MainAddress><RegisterId>65792</RegisterId>' in a][0]
+        parts[i] = p.replace(a422, a422.replace('XMLSchema">0<', 'XMLSchema">1<', 1), 1)
+        assert 'XMLSchema">1<' in parts[i]
 open(os.path.join(OUT, USERS + '.wcfg'), 'w', encoding='utf-8', newline='').write(''.join(parts))
 print('«Новый»: box «Admin (сервисный режим)» instead of «Права»; «Пользователи → Новый» clears SRW422/423')
