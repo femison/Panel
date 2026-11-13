@@ -83,9 +83,9 @@ write(DEL, h, del_els, t)
 
 # ---- B_87 «Роль пользователя»: copy of «Новый», OK = delete + add with the new rights
 h, els, t = split(ADD)
-els = [p.replace('<LabelContent>Новый</LabelContent>', '<LabelContent>Роль пользователя</LabelContent>') for p in els]
+els = [p.replace('<LabelContent>Новый</LabelContent>', '<LabelContent>Смена роли</LabelContent>') for p in els]
 els = [p.replace('<LabelContent>(0 — не выходить; пароль — цифры)</LabelContent>',
-                 '<LabelContent>Новая роль: введите имя и новый пароль</LabelContent>') for p in els]
+                 '<LabelContent>Задайте новый пароль</LabelContent>') for p in els]
 set_ok(els, 3, del_bit + add_bit)
 h = re.sub(r'<UniqueId>%s</UniqueId>' % ADD, '<UniqueId>%s</UniqueId>' % ROLE, h, count=1)
 t = re.sub(r'<Id>\d+</Id>', '<Id>%d</Id>' % ROLE_NO, t, count=1)

@@ -1602,7 +1602,7 @@ static int g_usr_clear;
 static u16 g_ur[2 + URMAX * URE];
 static int g_ur_dirty;
 static u16 g_unm[16];           /* SRW400: user name of the add / delete / role windows */
-static u16 g_urt;               /* SRW422: rights being set (bit 15 = right 16 Admin) */
+static u16 g_urt;               /* SRW423: high word of the rights being set (bit 15 = right 32 = Admin) */
 static u16 g_sinf;              /* SRW70: system information code (3 success, 7 password, 9 failed, 10 denied, 12 conflict) */
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
 static void ln_user(void)
