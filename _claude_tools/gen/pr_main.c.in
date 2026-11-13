@@ -364,9 +364,9 @@ static u16 g_stm[2];
 static int g_stm_dirty;
 static u16 g_rn[REAG_MAX * 16];
 /* items of the reagent drop-down lists of the windows "Bath N" (RW1300 + i*16): 0 "none", 1..7 "N . name" */
-#define RLN 8
-#define RLW 16
-static u16 g_rl[RLN * RLW], g_rl_old[RLN * RLW];
+#define BLN 8                 /* (not RLN/RLW: RLW is the line width of the reagent page) */
+#define BLW 16
+static u16 g_rl[BLN * BLW], g_rl_old[BLN * BLW];
 static u16 g_rk[NAMEW];
 static int g_rk_dirty;
 static int g_rkidx_set;
@@ -528,11 +528,11 @@ static int pos_named(int p) { u16 c = g_rn[p * NAMEW]; return c != 0 && c != ' '
 static void rl_build(void)
 {
     int i, k;
-    for (i = 0; i < RLN; i++) {
+    for (i = 0; i < BLN; i++) {
         ln_clear();
         if (i == 0) ln_s(S_RL_NONE);
-        else { ln_n(i, 1); ln_s(S_DOT); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, RLW - 4); else ln_c(0x2014); }
-        for (k = 0; k < RLW; k++) g_rl[i * RLW + k] = k < g_pos ? g_line[k] : 0;
+        else { ln_n(i, 1); ln_s(S_DOT); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, BLW - 4); else ln_c(0x2014); }
+        for (k = 0; k < BLW; k++) g_rl[i * BLW + k] = k < g_pos ? g_line[k] : 0;
     }
 }
 static void ln_reagname2(int id, int shrt)   /* " . name" / " . pos N" / " (not installed)" */
@@ -2263,7 +2263,7 @@ int MacroMain()
     for (n = 0; n < NSLOT; n++) { GetMem(g_st + n * SLOTW, @st@, n * SLOTW, SLOTW * 2); g_stdirty[n] = 0; }
     GetMem(g_stm, @stm@, 0, 4);
     GetMem(g_rn, @rn@, 0, REAG_MAX * 16 * 2);
-    GetMem(g_rl_old, @rl@, 0, RLN * RLW * 2);
+    GetMem(g_rl_old, @rl@, 0, BLN * BLW * 2);
     GetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
     g_stm_dirty = 0; g_rk_dirty = 0; g_rkidx_set = 0; g_dev_write = 0;
     GetMem(g_clk, @clk@, 0, 10);
@@ -2366,8 +2366,8 @@ int MacroMain()
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
     rl_build();                           /* reagent lists of the bath windows follow the names */
-    for (n = 0; n < RLN * RLW && g_rl[n] == g_rl_old[n]; n++) ;
-    if (n < RLN * RLW) SetMem(g_rl, @rl@, 0, RLN * RLW * 2);
+    for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;
+    if (n < BLN * BLW) SetMem(g_rl, @rl@, 0, BLN * BLW * 2);
 /*DEV{*/
     sj_cmd_errors();
 /*}DEV*/
