@@ -186,6 +186,8 @@
 #define C_SJ_USB    132   /* service journal to the USB stick (CSV) */
 #define C_SJ_CLEAR  133   /* clear (2nd press) */
 #define C_SJ_LAST   133
+#define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
+#define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
 #define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
 #define USB_DIR1 "/disk/usb1"
@@ -264,6 +266,11 @@
 #define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
 /* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
 #define U_PV     2800     /* PAR_MAX: values being edited (number inputs of the windows, LW 5800..) */
+/* bath reagent lists (only named positions): selected item per bath, item at opening, item count, item -> reagent ID */
+#define U_BIDX   4950     /* 17 */
+#define U_BIDX0  4967     /* 17 */
+#define U_BLCNT  4984
+#define U_BLMAP  4985     /* 8 */
 #define U_LGREQ  4946     /* LW7946: "Login" writes 1; the timer ticks count up while SRW434 is still empty, 0 = done */
 #define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
@@ -350,13 +357,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 4950
+#define UIW 5000
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -525,16 +532,30 @@ static int reag_pos(int id)          /* first position with this ID, -1 if not i
     return -1;
 }
 static int pos_named(int p) { u16 c = g_rn[p * NAMEW]; return c != 0 && c != ' '; }
-static void rl_build(void)
+static void rl_build(void)            /* item 0 "none", then only the named positions: "ID - name" */
 {
-    int i, k;
-    for (i = 0; i < BLN; i++) {
-        ln_clear();
-        if (i == 0) ln_s(S_RL_NONE);
-        else { ln_n(i, 1); ln_s(S_RL_SEP); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, BLW - 4); }   /* only plain characters: the Arial of the list has no "middle dot" / dash */
-        for (k = 0; k < BLW; k++) g_rl[i * BLW + k] = k < g_pos ? g_line[k] : 0;
+    int i, k, n = 1;
+    wclr(g_rl, BLN * BLW);
+    ln_clear(); ln_s(S_RL_NONE);
+    for (k = 0; k < BLW; k++) g_rl[k] = k < g_pos ? g_line[k] : 0;
+    ui_set(U_BLMAP, 0);
+    for (i = 0; i < REAG_MAX; i++) {
+        if (!pos_named(i)) continue;
+        ln_clear(); ln_n(i + 1, 1); ln_s(S_RL_SEP); ln_name(g_rn + i * NAMEW, BLW - 4);   /* plain characters only: the list font has no "middle dot" / dash */
+        for (k = 0; k < BLW; k++) g_rl[n * BLW + k] = k < g_pos ? g_line[k] : 0;
+        ui_set(U_BLMAP + n, i + 1);
+        n++;
     }
+    for (k = n; k < BLN; k++) ui_set(U_BLMAP + k, 0);
+    ui_set(U_BLCNT, n);
 }
+static int bt_item(u16 id)            /* list item of a reagent ID (0: none or not in the list) */
+{
+    int k;
+    for (k = 1; k < ui_get(U_BLCNT); k++) if (ui_get(U_BLMAP + k) == id && id) return k;
+    return 0;
+}
+static int g_bt_write;                /* bit n = write g_bath[n] */
 static void ln_reagname2(int id, int shrt)   /* " . name" / " . pos N" / " (not installed)" */
 {
     int p = reag_pos(id);
@@ -2008,7 +2029,7 @@ static int is_devcmd(int c)
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
            (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
-           (c >= C_RK_OPEN && c <= C_RK_LAST);
+           (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_OPEN || c == C_BT_BACK;
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 
@@ -2113,6 +2134,20 @@ static int pr_logic(void)
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK) { lg_logic(cmd); return 0; }
+    if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
+        rl_build();
+        for (n = 0; n < NBATH; n++) {
+            if (cmd == C_BT_OPEN) { i = bt_item(g_bath[n]); ui_set(U_BIDX + n, i); ui_set(U_BIDX0 + n, i); continue; }
+            i = ui_get(U_BIDX + n);
+            if (i == ui_get(U_BIDX0 + n)) continue;
+            t = i < ui_get(U_BLCNT) ? ui_get(U_BLMAP + i) : 0;
+            ln_clear(); ln_s(S_O_BATH); ln_n(n + 1, 1); ln_s(S_RL_ID); ln_n(g_bath[n], 1); ln_c(0x2192); ln_n(t, 1);
+            log_line(); slog_line(SJ_CHANGE);
+            g_bath[n] = (u16)t; g_bt_write |= 1L << n;
+            ui_set(U_BIDX0 + n, i);
+        }
+        return 0;
+    }
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST) { sj_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
@@ -2310,7 +2345,7 @@ int MacroMain()
         g_cv[R_CR] = GetWord(@cn_rack@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
         g_ui[U_AREAD] = 1;
         if (cmd == C_AN_OPEN) {
-            GetMem(g_bath, @bath@, 0, NBATH * 2);
+            GetMem(g_bath, @bath@, 0, NBATH * 2);   /* (also read for C_BT_OPEN / C_BT_BACK below) */
             for (i = 0, n = 0; n < NBATH; n++) if (g_bath[n]) i++;
             ui_set(U_NBATH, i);
         }
@@ -2342,6 +2377,7 @@ int MacroMain()
     }
     if (cmd >= C_OB_XM && cmd <= C_OB_TEACH) GetMem(g_mpos, @pos@, 0, 6);
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
+    if (cmd == C_BT_OPEN || cmd == C_BT_BACK) GetMem(g_bath, @bath@, 0, NBATH * 2);   /* reagent IDs of the baths */
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) {   /* page Racks: racks, validation error, load / unload commands */
         GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);
         GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
@@ -2362,7 +2398,7 @@ int MacroMain()
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0;
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
     rl_build();                           /* reagent lists of the bath windows follow the names */
@@ -2370,6 +2406,7 @@ int MacroMain()
     if (n < BLN * BLW) SetMem(g_rl, @rl@, 0, BLN * BLW * 2);
 /*DEV{*/
     sj_cmd_errors();
+    for (n = 0; n < NBATH; n++) if (g_bt_write & (1L << n)) SetWord(@bath@, n, g_bath[n]);   /* bath lists: changed IDs */
 /*}DEV*/
 
     /* panel memory first (screen updates at once), the controller after it */

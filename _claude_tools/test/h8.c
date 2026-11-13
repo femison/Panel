@@ -130,5 +130,6 @@ int main(){
  { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }
  cmd(120); lg("after 130 rack results (ring of 100)");
  cmd(123); lg("clear 1st press"); cmd(123); lg("clear 2nd press");
+ /* bath lists: only named positions; item <-> ID on open / back */ memset(MEM[3], 0, 7*16*2); MEM[3][0] = 0x0410; MEM[3][2*16] = 0x0412; MEM[3][2*16+1] = 0x043E; MEM[21][0] = 3; MEM[21][1] = 2; cmd(135); printf("=== BT open: count=%u map=%u,%u,%u  bath1 item=%u (expect 2: ID 3)  bath2 item=%u (expect 0: ID 2 not named)\n", MEM[0][4984], MEM[0][4985], MEM[0][4986], MEM[0][4987], MEM[0][4950], MEM[0][4951]); MEM[0][4950] = 1; cmd(136); printf("  back: bath1 ID=%u (expect 1)  bath2 ID=%u (expect 2, untouched)\n", MEM[21][0], MEM[21][1]);
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  return 0;}
