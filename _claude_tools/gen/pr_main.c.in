@@ -195,6 +195,7 @@
 #define C_SJ_LAST   133
 #define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
 #define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
+#define C_BT_DRAIN  139   /* "Bath N": drain (no controller command in the map yet: message only, pr_main) */
 #define C_LG_DATE   138   /* journal: show the entries of the date U_LGFD.U_LGFM (0 = any day / month) */
 #define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
@@ -287,6 +288,7 @@
 #define URW      30
 #define URROWS   10
 #define U_URMSG  5300     /* MSGW: message of the users page */
+#define U_BTMSG  5350     /* MSGW: message line of the windows "Bath N" */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -374,13 +376,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5350
+#define UIW 5400
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -408,8 +410,8 @@ static int g_rg_write;        /* 1 = write g_reag to 4x40300.. (only by "Set" / 
 static const unsigned char PAR_OFF[2][PAR_MAX] = {
     { 100, 101, 102, 103, 104, 105, 106, 107, 108, 90, 91, 92 },               /* settings */
     { 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 24, 25,                          /* parameters, page 1 */
-      93, 94, 95, 96, 109, 110, 111, 112, 113 } };                              /* page 2 (+ 12.11: Z fill, dT, PID) */
-static const unsigned char PAR_N[2] = { 12, 21 };
+      93, 94, 95, 96, 109, 110, 111, 112, 113, 26, 27 } };                              /* page 2 (+ 12.11: Z fill, dT, PID) */
+static const unsigned char PAR_N[2] = { 12, 23 };
 static int g_ps_write;        /* 1 = write the changed registers of page U_PPAGE */
 static int g_ob_write;        /* 1 = write X, Y (+ ID) of object U_OBJ */
 static int g_mv_write;        /* 1 = write g_mv to 4x41001..41003, then 0xFFFF to 4x41004 */
@@ -2288,7 +2290,9 @@ static int pr_logic(void)
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
+    if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
+        if (cmd == C_BT_OPEN) { ln_clear(); ln_out(U_BTMSG, MSGW); }
         rl_build();
         for (n = 0; n < NBATH; n++) {
             if (cmd == C_BT_OPEN) { i = bt_item(g_bath[n]); ui_set(U_BIDX + n, i); ui_set(U_BIDX0 + n, i); continue; }
