@@ -531,7 +531,7 @@ static void rl_build(void)
     for (i = 0; i < BLN; i++) {
         ln_clear();
         if (i == 0) ln_s(S_RL_NONE);
-        else { ln_n(i, 1); ln_s(S_DOT); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, BLW - 4); else ln_c(0x2014); }
+        else { ln_n(i, 1); ln_s(S_RL_SEP); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, BLW - 4); }   /* only plain characters: the Arial of the list has no "middle dot" / dash */
         for (k = 0; k < BLW; k++) g_rl[i * BLW + k] = k < g_pos ? g_line[k] : 0;
     }
 }
