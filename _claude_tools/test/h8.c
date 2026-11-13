@@ -117,7 +117,7 @@ int main(){
  MEM[0][3753]=14; MEM[30][1]=OK(127); cmd(118); rk("unload into bath 14");
  MEM[29][0]=0; MEM[27][0]=0; cmd(115); rk("refresh");
  /* login / logout entries (SRW434 = bank 31, 2 single-byte chars a word) and the journal on the USB stick */
- MEM[31][0]=0x7669; MEM[31][1]=0x6E61; MEM[31][2]=0; MEM[0][4945]=0; cmd(124); printf("  login ok: switch=%u (expect 1)\n",MEM[0][4945]); MEM[0][4945]=0; cmd(125); printf("  logout: SRW434=%04X (expect 0)\n",MEM[31][0]); cmd(124); printf("  wrong password: switch=%u (expect 0)\n",MEM[0][4945]);
+ MEM[31][0]=0x7669; MEM[31][1]=0x6E61; MEM[31][2]=0; MEM[0][4945]=0; cmd(124); printf("  login ok: switch=%u (expect 1)\n",MEM[0][4945]); MEM[0][4945]=0; cmd(125); printf("  logout: SRW434=%04X (expect 0)\n",MEM[31][0]); cmd(124); printf("  wrong password: switch=%u (expect 0)\n",MEM[0][4945]); /* slow login: the name appears after the button; the page timer (pr_main, LW3000 = 0) opens the menu */ MEM[31][0]=0; MEM[0][4945]=0; MEM[0][4946]=1; cmd(124); printf("  slow login, press: switch=%u (expect 0)\n",MEM[0][4945]); cmd(0); printf("  tick 1, no name yet: switch=%u req=%u (expect 0, 2)\n",MEM[0][4945],MEM[0][4946]); MEM[31][0]=0x7669; cmd(0); printf("  tick 2, logged in: switch=%u req=%u (expect 1, 0)\n",MEM[0][4945],MEM[0][4946]); MEM[0][4945]=0; MEM[31][0]=0; MEM[0][4946]=1; { int k; for (k = 0; k < 10; k++) cmd(0); } printf("  wrong password, 10 ticks: switch=%u req=%u (expect 0, 0)\n",MEM[0][4945],MEM[0][4946]);
  cmd(120); lg("journal open");
  cmd(128); sj("service journal open");
  cmd(131); sj("filter: alarms"); cmd(131); sj("filter: changes"); cmd(131);

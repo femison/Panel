@@ -48,6 +48,21 @@ els[iv] = re.sub(r'<SwitchActionBase i:type="WindowOperSwitchAction">(?:(?!</Swi
 if 'XMLSchema">124<' not in els[iv]:
     els[iv] = re.sub(r'</ActionList>', lambda m: acts + '</ActionList>', els[iv], count=1)
 els = [p for p in els if text(p) != 'В главное меню']   # 13.11: the user asked to remove it
+# «Войти» also writes 1 into LW7946 (U_LGREQ): the page timer runs pr_main every 0.5 s until SRW434 is filled (the login
+# takes a moment, the immediate check of cmd 124 is often too early) or ~4 s passed (wrong password)
+if '<MainAddress>7946</MainAddress>' not in els[iv]:
+    w = re.search(r'<SwitchActionBase i:type="WordSwitchAction">(?:(?!</SwitchActionBase>).)*XMLSchema">124<.*?</SwitchActionBase>', els[iv], re.S).group(0)
+    req = w.replace('<MainAddress>3000</MainAddress>', '<MainAddress>7946</MainAddress>', 1)
+    req = req.replace('XMLSchema">124<', 'XMLSchema">1<', 1)
+    assert '<MainAddress>7946</MainAddress>' in req and 'XMLSchema">1<' in req
+    els[iv] = els[iv].replace(w, req + w, 1)
+TIMER = ('<TimerList><Timers><TimerItemInfo><TimerFunctionInfo><MacroSetting>b7c1d0e2-0005-4a5b-8c6d-7e8f9a0b1c2d</MacroSetting>'
+         '<RunMacro>true</RunMacro><StatusSetting>false</StatusSetting></TimerFunctionInfo><TimerTriggerAndBreakInfo>'
+         '<AutoReset>false</AutoReset><CloseCondition>WindowsClose</CloseCondition><EnableHighSpeedTimer>false</EnableHighSpeedTimer>'
+         '<ExecutionCycle>5</ExecutionCycle><IsDelay>false</IsDelay><TriggerCondition>WindowsOpened</TriggerCondition>'
+         '</TimerTriggerAndBreakInfo></TimerItemInfo></Timers></TimerList>')   # pr_main every 5 x 100 ms
+tail, k = re.subn(r'<TimerList>.*?</TimerList>|<TimerList/>', TIMER, tail, count=1, flags=re.S)
+assert k == 1
 open(os.path.join(OUT, LOGIN + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
 
 head, els, tail = elements(open(os.path.join(SRC, MAIN + '.wcfg'), encoding='utf-8-sig').read())

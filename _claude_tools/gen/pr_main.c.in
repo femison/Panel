@@ -186,6 +186,7 @@
 #define C_SJ_USB    132   /* service journal to the USB stick (CSV) */
 #define C_SJ_CLEAR  133   /* clear (2nd press) */
 #define C_SJ_LAST   133
+#define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
 #define USB_DIR1 "/disk/usb1"
 #endif
@@ -263,6 +264,7 @@
 #define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
 /* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
 #define U_PV     2800     /* PAR_MAX: values being edited (number inputs of the windows, LW 5800..) */
+#define U_LGREQ  4946     /* LW7946: "Login" writes 1; the timer ticks count up while SRW434 is still empty, 0 = done */
 #define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
@@ -1649,8 +1651,13 @@ static void lg_logic(int cmd)
     int top = ui_get(U_LGTOP), n = lg_count();
     if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
+    case C_LG_TICK:                    /* the login may take a moment: check again every tick, give up after ~4 s */
+        if (!ui_get(U_LGREQ)) return;
+        if (!g_usr[0]) { n = ui_get(U_LGREQ); ui_set(U_LGREQ, n >= 8 ? 0 : n + 1); return; }
+        /* fall through: logged in */
     case C_LG_LOGIN:
         if (!g_usr[0]) return;         /* "Login" with a wrong password: nobody logged in, no entry, no main menu */
+        ui_set(U_LGREQ, 0);
         ui_set(U_WSW, 1);              /* PLC control "switch base window" (LW7945): window 1 = main menu */
         ln_clear(); ln_s(S_L_LOGIN); ln_user(); log_line();
         return;
@@ -2105,7 +2112,7 @@ static int pr_logic(void)
     if (cmd >= C_OB_OPEN && cmd <= C_OB_LAST) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
-    if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST) { lg_logic(cmd); return 0; }
+    if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK) { lg_logic(cmd); return 0; }
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST) { sj_logic(cmd); return 0; }
 
     if (cmd < C_ED_ROW || cmd > C_TEMP_INC) return 0;
@@ -2274,6 +2281,8 @@ int MacroMain()
     if (g_ui[U_NREAG] != i) ui_set(U_NREAG, i);
     for (n = 0; n < NREG; n++) { g_cv[n] = g_ui[U_CVOK] ? g_ui[U_CVC + n] : 0; g_cw[n] = -1; }
     g_dev_one = -1;
+    if (!DEVMACRO && cmd == 0) cmd = g_ui[U_CMD] = C_LG_TICK;     /* pr_main run by the timer of the login page */
+    if (cmd == 0) return 0;                                         /* pr_dev without a code: nothing to do */
     if (!cmd_allowed(cmd)) { g_ui[U_CMD] = 0; SetWord(@ui@, 0, 0); return 0; }
 /*DEV{*/
     /* pr_dev only: read the controller */
@@ -2349,7 +2358,7 @@ int MacroMain()
 /*}DEV*/
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
-    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
+    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
@@ -2367,7 +2376,7 @@ int MacroMain()
     for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
     g_ui[U_CVOK] = 1;
     for (n = 0; n <= NREG; n++) g_uid[U_CVC + n] = 1;
-    g_uid[U_AREAD] = 1; g_uid[U_CMD] = 1; g_ui[U_CMD] = 0;
+    g_uid[U_AREAD] = 1; g_uid[U_CMD] = (cmd != C_LG_TICK); g_ui[U_CMD] = 0;   /* a tick leaves LW3000 alone */
     for (i = 0; i < UIW; ) {              /* write back only changed words, in runs of <= UICH */
         if (!g_uid[i]) { i++; continue; }
         n = i;
