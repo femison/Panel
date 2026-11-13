@@ -263,6 +263,7 @@
 #define U_RQ     2710     /* 2 x 40: text of the popup B_80 (..2789) */
 /* service pages "Settings" B_2 (page 0) and "Parameters" B_9 + B_21 (page 1), popup B_81 */
 #define U_PV     2800     /* PAR_MAX: values being edited (number inputs of the windows, LW 5800..) */
+#define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -360,6 +361,10 @@ static u16 g_stdirty[NSLOT];
 static u16 g_stm[2];
 static int g_stm_dirty;
 static u16 g_rn[REAG_MAX * 16];
+/* items of the reagent drop-down lists of the windows "Bath N" (RW1300 + i*16): 0 "none", 1..7 "N . name" */
+#define RLN 8
+#define RLW 16
+static u16 g_rl[RLN * RLW], g_rl_old[RLN * RLW];
 static u16 g_rk[NAMEW];
 static int g_rk_dirty;
 static int g_rkidx_set;
@@ -518,6 +523,16 @@ static int reag_pos(int id)          /* first position with this ID, -1 if not i
     return -1;
 }
 static int pos_named(int p) { u16 c = g_rn[p * NAMEW]; return c != 0 && c != ' '; }
+static void rl_build(void)
+{
+    int i, k;
+    for (i = 0; i < RLN; i++) {
+        ln_clear();
+        if (i == 0) ln_s(S_RL_NONE);
+        else { ln_n(i, 1); ln_s(S_DOT); if (pos_named(i - 1)) ln_name(g_rn + (i - 1) * NAMEW, RLW - 4); else ln_c(0x2014); }
+        for (k = 0; k < RLW; k++) g_rl[i * RLW + k] = k < g_pos ? g_line[k] : 0;
+    }
+}
 static void ln_reagname2(int id, int shrt)   /* " . name" / " . pos N" / " (not installed)" */
 {
     int p = reag_pos(id);
@@ -1550,6 +1565,7 @@ static void sj_logic(int cmd)
     ui_set(U_SJTOP, top);
     sj_refresh(0);
 }
+static int g_usr_clear;
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
 static void ln_user(void)
 {
@@ -1634,9 +1650,13 @@ static void lg_logic(int cmd)
     if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
     case C_LG_LOGIN:
-        if (!g_usr[0]) return;         /* "Login" with a wrong password: nobody logged in, no entry */
+        if (!g_usr[0]) return;         /* "Login" with a wrong password: nobody logged in, no entry, no main menu */
+        ui_set(U_WSW, 1);              /* PLC control "switch base window" (LW7945): window 1 = main menu */
+        ln_clear(); ln_s(S_L_LOGIN); ln_user(); log_line();
+        return;
     case C_LG_LOGOUT:
-        ln_clear(); ln_s(cmd == C_LG_LOGIN ? S_L_LOGIN : S_L_LOGOUT); ln_user(); log_line();
+        ln_clear(); ln_s(S_L_LOGOUT); ln_user(); log_line();
+        g_usr_clear = 1;               /* SRW434 := empty, so a later wrong password does not find the old name */
         return;
     case C_LG_USB:
         n = lg_usb();
@@ -2236,6 +2256,7 @@ int MacroMain()
     for (n = 0; n < NSLOT; n++) { GetMem(g_st + n * SLOTW, @st@, n * SLOTW, SLOTW * 2); g_stdirty[n] = 0; }
     GetMem(g_stm, @stm@, 0, 4);
     GetMem(g_rn, @rn@, 0, REAG_MAX * 16 * 2);
+    GetMem(g_rl_old, @rl@, 0, RLN * RLW * 2);
     GetMem(g_rk, @rkbuf@, 0, NAMEW * 2);
     g_stm_dirty = 0; g_rk_dirty = 0; g_rkidx_set = 0; g_dev_write = 0;
     GetMem(g_clk, @clk@, 0, 10);
@@ -2332,8 +2353,12 @@ int MacroMain()
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0;
     pr_logic();
+    if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
+    rl_build();                           /* reagent lists of the bath windows follow the names */
+    for (n = 0; n < RLN * RLW && g_rl[n] == g_rl_old[n]; n++) ;
+    if (n < RLN * RLW) SetMem(g_rl, @rl@, 0, RLN * RLW * 2);
 /*DEV{*/
     sj_cmd_errors();
 /*}DEV*/

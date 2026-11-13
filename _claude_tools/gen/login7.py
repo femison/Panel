@@ -1,4 +1,4 @@
-"""7" panel: «Войти» goes straight to the main menu (13.11).
+"""7" panel: «Войти» goes straight to the main menu, only when the login succeeded (13.11).
 
 FStudio has no action «switch the window when the login succeeded» (window actions, timers and register triggers can
 set bits/words and run macros, not change windows), so:
@@ -33,8 +33,13 @@ tomenu = [p for p in els if text(p) == 'В главное меню'][0]
 COND = re.search(r'<ConditionControl>.*?</ConditionControl>', tomenu, re.S).group(0)
 assert '<MainAddress>434</MainAddress>' in COND
 acts = re.search(r'<ActionList>(.*)</ActionList>', tomenu, re.S).group(1)
-assert '<Window>%s</Window>' % MAIN in acts
-if '<Window>%s</Window>' % MAIN not in els[iv]:
+# 13.11: no window switch on «Войти» (a wrong password opened the menu too): only cmd 124 + pr_main; the macro writes
+# the main menu number into LW7945 when SRW434 is not empty, PLC control «switch base window» does the rest
+acts = re.sub(r'<SwitchActionBase i:type="WindowOperSwitchAction">.*?</SwitchActionBase>', '', acts, flags=re.S)
+assert 'XMLSchema">124<' in acts and 'Macro' in acts
+els[iv] = re.sub(r'<SwitchActionBase i:type="WindowOperSwitchAction">(?:(?!</SwitchActionBase>).)*<Window>%s</Window>.*?</SwitchActionBase>' % MAIN,
+                 '', els[iv], flags=re.S)
+if 'XMLSchema">124<' not in els[iv]:
     els[iv] = re.sub(r'</ActionList>', lambda m: acts + '</ActionList>', els[iv], count=1)
 open(os.path.join(OUT, LOGIN + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
 
@@ -46,4 +51,13 @@ for i, p in enumerate(els):
         n += 1
 assert n == len(GUARDED), n
 open(os.path.join(OUT, MAIN + '.wcfg'), 'w', encoding='utf-8', newline='').write(head + ''.join(els) + tail)
-print('«Войти» -> main menu; %d main menu buttons active only when logged in' % n)
+# PLC control: writing a window number into LW7945 switches the base window, the panel clears LW7945 on a page change
+PLC = ('<PLCControlConfigInfo xmlns="http://schemas.flexem.com/fs/model/1" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+       '<PLCControlInfos><PLCControlInfo><IsClearAddressWhenChangePage>true</IsClearAddressWhenChangePage><TriggerAddress>'
+       '<Abbreviation>LW7945</Abbreviation><AddressType>Word</AddressType><DeviceAndAbbreviation>LOCAL: [внутренняя память]:LW7945'
+       '</DeviceAndAbbreviation><DeviceId>a182eddc-9da2-47b2-8801-49fc23afb14e</DeviceId><Id>bcb11447-be73-452b-bb26-1595d6d53c6a</Id>'
+       '<MainAddress>7945</MainAddress><RegisterId>65791</RegisterId><WordCount>1</WordCount></TriggerAddress></PLCControlInfo>'
+       '</PLCControlInfos></PLCControlConfigInfo>')
+os.makedirs(os.path.join(os.path.dirname(os.path.dirname(OUT)), 'System'), exist_ok=True)
+open(os.path.join(os.path.dirname(os.path.dirname(OUT)), 'System', 'PLCControlConfigInfo.cfg'), 'w', encoding='utf-8', newline='').write(PLC)
+print('«Войти»: login + cmd 124 (macro opens the main menu via LW7945 only when logged in); %d main menu buttons guarded' % n)

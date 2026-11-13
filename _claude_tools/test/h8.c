@@ -117,7 +117,7 @@ int main(){
  MEM[0][3753]=14; MEM[30][1]=OK(127); cmd(118); rk("unload into bath 14");
  MEM[29][0]=0; MEM[27][0]=0; cmd(115); rk("refresh");
  /* login / logout entries (SRW434 = bank 31, 2 single-byte chars a word) and the journal on the USB stick */
- MEM[31][0]=0x7669; MEM[31][1]=0x6E61; MEM[31][2]=0; cmd(124); cmd(125);
+ MEM[31][0]=0x7669; MEM[31][1]=0x6E61; MEM[31][2]=0; MEM[0][4945]=0; cmd(124); printf("  login ok: switch=%u (expect 1)\n",MEM[0][4945]); MEM[0][4945]=0; cmd(125); printf("  logout: SRW434=%04X (expect 0)\n",MEM[31][0]); cmd(124); printf("  wrong password: switch=%u (expect 0)\n",MEM[0][4945]);
  cmd(120); lg("journal open");
  cmd(128); sj("service journal open");
  cmd(131); sj("filter: alarms"); cmd(131); sj("filter: changes"); cmd(131);
@@ -130,4 +130,5 @@ int main(){
  { int k; for(k=0;k<130;k++){ MEM[24][4]=k%60; R(5)=k%2?OK(100):ERR(5,40); cmd(60);} }
  cmd(120); lg("after 130 rack results (ring of 100)");
  cmd(123); lg("clear 1st press"); cmd(123); lg("clear 2nd press");
+ { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  return 0;}
