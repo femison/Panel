@@ -1,6 +1,7 @@
 """7" panel (13.11, new register map «Карта регистров.xlsx»):
 
-- «Ванночка 1..17»: button «Осушить» under «Промыть» (cmd 139 C_BT_DRAIN + pr_main) and a message line (LW8350 = U_BTMSG).
+- «Ванночка 1..17»: buttons «Промыть» (cmd 140 C_BT_WASH) and «Осушить» under it (cmd 139 C_BT_DRAIN), both + pr_main,
+  and a message line (LW8350 = U_BTMSG). The old hand-made «Промыть» of «Ванночка 1» (wrote LB0) is replaced.
   The map has no drain command yet: the button only says «Команда осушки ещё не задана в приборе». When the registers
   come (index + command, like 4x41111/41112), the button gets a pr_dev command with a state line.
 - «Параметры» стр. 2 (B_21): rows «Смещение точки откачки X / Y, мм» — 4x40026 / 40027 (мм × 10^-1; Dec16 in the map, but the
@@ -64,17 +65,18 @@ MSG = ROW.replace('<MainAddress>6330</MainAddress>', '<MainAddress>8350</MainAdd
 # «Промыть» exists only in «Ванночка 1» (a placeholder writing LB0): it is the template; «Осушить» goes under it
 # there and to its place (top right) in the other windows
 _, b1, _ = elements(open(os.path.join(SRC, BATH_WINDOWS[0] + '.wcfg'), encoding='utf-8-sig').read())
-WASH = [p for p in b1 if '<Text>Промыть</Text>' in p][0]
+WASH = [p for p in b1 if '<Text>Промыть</Text>' in p][0]   # after the first run: the generated one (same place)
 g = dict(re.findall(r'<(Height|Width|X|Y)>([\d.]+)</', re.search(r'<Position><Height>.*?</Position>', WASH).group(0)))
 X, Y, W, H = float(g['X']), float(g['Y']), float(g['Width']), float(g['Height'])
 DRAIN = re.sub(r'<ActionList>.*?</ActionList>', lambda m: ACTS, WASH, count=1, flags=re.S).replace('<Text>Промыть</Text>', '<Text>Осушить</Text>')
+WASHB = re.sub(r'<ActionList>.*?</ActionList>', lambda m: ACTS.replace('XMLSchema">139<', 'XMLSchema">140<', 1), WASH, count=1, flags=re.S)
+assert 'XMLSchema">140<' in WASHB
 for uid in BATH_WINDOWS:
     head, els, tail = elements(open(os.path.join(SRC, uid + '.wcfg'), encoding='utf-8-sig').read())
-    els = [p for p in els if MARK not in p]
-    y = round(Y + H + 10, 2) if any('<Text>Промыть</Text>' in p for p in els) else Y
-    new = [place(DRAIN, X, y, W, H), place(MSG, 20, 268, 760, 32, 18)]
+    els = [p for p in els if MARK not in p and '<Text>Промыть</Text>' not in p]
+    new = [place(WASHB, X, Y, W, H), place(DRAIN, X, round(Y + H + 10, 2), W, H), place(MSG, 20, 268, 760, 32, 18)]
     save(uid, finish(head, els, new, tail))
-print('Ванночка 1..17: «Осушить» + message line')
+print('Ванночка 1..17: «Промыть», «Осушить» + message line')
 
 # ---- «Параметры» стр. 2: 40026 / 40027 (signed)
 head, els, tail = elements(open(os.path.join(SRC, PAR2 + '.wcfg'), encoding='utf-8-sig').read())

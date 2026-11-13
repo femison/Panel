@@ -150,6 +150,6 @@ int main(){
  MEM[0][3321] = 28; MEM[0][3322] = 0; cmd(138); lg("filter 28.**");
  MEM[0][3321] = 1; MEM[0][3322] = 1; cmd(138); lg("filter 01.01 (nothing)");
  cmd(120); lg("all again");
- cmd(139); printf("=== drain: "); pw(U(5350), 40); cmd(135); printf("  after reopening: ["); pw(U(5350), 40);
+ cmd(139); printf("=== drain: "); pw(U(5350), 40); cmd(140); printf("=== wash: "); pw(U(5350), 40); cmd(135); printf("  after reopening: ["); pw(U(5350), 40);
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  return 0;}

@@ -195,6 +195,7 @@
 #define C_SJ_LAST   133
 #define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
 #define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
+#define C_BT_WASH   140   /* "Bath N": wash (no controller command in the map yet: message only, pr_main) */
 #define C_BT_DRAIN  139   /* "Bath N": drain (no controller command in the map yet: message only, pr_main) */
 #define C_LG_DATE   138   /* journal: show the entries of the date U_LGFD.U_LGFM (0 = any day / month) */
 #define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
@@ -2291,6 +2292,7 @@ static int pr_logic(void)
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
     if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
+    if (cmd == C_BT_WASH) { ln_clear(); ln_s(S_BT_NOWASH); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
         if (cmd == C_BT_OPEN) { ln_clear(); ln_out(U_BTMSG, MSGW); }
         rl_build();
