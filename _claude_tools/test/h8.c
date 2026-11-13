@@ -131,5 +131,15 @@ int main(){
  cmd(120); lg("after 130 rack results (ring of 100)");
  cmd(123); lg("clear 1st press"); cmd(123); lg("clear 2nd press");
  /* bath lists: only named positions; item <-> ID on open / back */ memset(MEM[3], 0, 7*16*2); MEM[3][0] = 0x0410; MEM[3][2*16] = 0x0412; MEM[3][2*16+1] = 0x043E; MEM[21][0] = 3; MEM[21][1] = 2; cmd(135); printf("=== BT open: count=%u map=%u,%u,%u  bath1 item=%u (expect 2: ID 3)  bath2 item=%u (expect 0: ID 2 not named)\n", MEM[0][4984], MEM[0][4985], MEM[0][4986], MEM[0][4987], MEM[0][4950], MEM[0][4951]); MEM[0][4950] = 1; cmd(136); printf("  back: bath1 ID=%u (expect 1)  bath2 ID=%u (expect 2, untouched)\n", MEM[21][0], MEM[21][1]);
+ { int k;
+ #define UR(t) do { printf("=== UR %s\n", t); for (k = 0; k < 4; k++) { printf("  "); pw(U(5000 + k*30), 30); } printf("  msg: "); pw(U(5300), 40); } while (0)
+ memset(MEM[35], 0, 600); MEM[0][4947] = 0; MEM[38][0] = 0; cmd(0); UR("seeded");
+ memset(MEM[36], 0, 32); MEM[36][0] = 'o' | ('p' << 8); MEM[36][1] = 'e' | ('r' << 8); MEM[37][0] = 0x0001;
+ MEM[38][0] = 0; MEM[0][4947] = 1; cmd(0); printf("  pending after 1 tick: %04X (expect 0101)\n", MEM[0][4947]);
+ MEM[38][0] = 3; cmd(0); UR("add oper (operator), system says 3");
+ MEM[37][0] = 0x8001; MEM[38][0] = 3; MEM[0][4947] = 3; cmd(0); UR("role of oper -> Admin");
+ MEM[38][0] = 12; MEM[0][4947] = 1; cmd(0); UR("add again: system says 12 (conflict)");
+ MEM[38][0] = 3; MEM[0][4947] = 2; cmd(0); UR("delete oper");
+ }
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  return 0;}

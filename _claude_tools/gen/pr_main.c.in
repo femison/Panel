@@ -273,6 +273,12 @@
 #define U_BLMAP  4985     /* 8 */
 #define U_LGREQ  4946     /* LW7946: "Login" writes 1; the timer ticks count up while SRW434 is still empty, 0 = done */
 #define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
+/* users page B_14: own list of users and roles (the system list shows rights only as numbers) */
+#define U_USREQ  4947     /* LW7947: pending user operation (low byte 1 add, 2 delete, 3 change role; high byte ticks) */
+#define U_URLINES 5000    /* URROWS x URW: "name - role" */
+#define URW      30
+#define URROWS   10
+#define U_URMSG  5300     /* MSGW: message of the users page */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -357,13 +363,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5000
+#define UIW 5350
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1589,6 +1595,15 @@ static void sj_logic(int cmd)
     sj_refresh(0);
 }
 static int g_usr_clear;
+/* registry of users (RW1450): magic, count, then URMAX x (16 name words as SRW400 + role: 1 Admin, 0 operator) */
+#define UR_MAGIC 0x5552
+#define URMAX    16
+#define URE      17
+static u16 g_ur[2 + URMAX * URE];
+static int g_ur_dirty;
+static u16 g_unm[16];           /* SRW400: user name of the add / delete / role windows */
+static u16 g_urt;               /* SRW422: rights being set (bit 15 = right 16 Admin) */
+static u16 g_sinf;              /* SRW70: system information code (3 success, 7 password, 9 failed, 10 denied, 12 conflict) */
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
 static void ln_user(void)
 {
@@ -1667,12 +1682,89 @@ static void lg_clear(void)            /* empty ring + entry "journal cleared", s
     ui_set(U_LGTOP, 0); lg_refresh(0);
     g_lh[1] = 0; g_lh[2] = 0;
 }
+static void ln_bytes(const u16 *w, int nw)   /* single-byte name (2 a word, low byte first) -> line */
+{
+    int i;
+    unsigned c;
+    for (i = 0; i < nw * 2; i++) {
+        c = (i & 1) ? (unsigned)(w[i >> 1] >> 8) : (unsigned)(w[i >> 1] & 0xFF);
+        if (!c) break;
+        ln_c(c >= 0xC0 ? (u16)(0x410 + c - 0xC0) : (u16)c);
+    }
+}
+static int ur_find(const u16 *nm)
+{
+    int k, i;
+    for (k = 0; k < g_ur[1] && k < URMAX; k++) {
+        for (i = 0; i < 16 && g_ur[2 + k * URE + i] == nm[i]; i++) ;
+        if (i == 16) return k;
+    }
+    return -1;
+}
+static void ur_seed(void)               /* the users of the project settings */
+{
+    static const char *nm[2] = { "Admin", "user2" };
+    int k, i;
+    for (i = 0; i < 2 + URMAX * URE; i++) g_ur[i] = 0;
+    g_ur[0] = UR_MAGIC; g_ur[1] = 2;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; nm[k][i]; i++) g_ur[2 + k * URE + (i >> 1)] |= (u16)((unsigned char)nm[k][i] << ((i & 1) * 8));
+        g_ur[2 + k * URE + 16] = (u16)(k == 0);
+    }
+    g_ur_dirty = 1;
+}
+static void ur_apply(int op)            /* the system confirmed the operation: same change in the registry */
+{
+    int k = ur_find(g_unm), i, n = g_ur[1];
+    if (op == 2) {                      /* delete */
+        if (k < 0) return;
+        for (i = (k + 1) * URE; i < n * URE; i++) g_ur[2 + i - URE] = g_ur[2 + i];
+        for (i = (n - 1) * URE; i < n * URE; i++) g_ur[2 + i] = 0;
+        g_ur[1] = (u16)(n - 1);
+    } else {                            /* add / change role */
+        if (k < 0) { if (n >= URMAX) return; k = n; g_ur[1] = (u16)(n + 1); }
+        for (i = 0; i < 16; i++) g_ur[2 + k * URE + i] = g_unm[i];
+        g_ur[2 + k * URE + 16] = (u16)((g_urt & 0x8000) ? 1 : 0);
+    }
+    g_ur_dirty = 1;
+}
+static void ur_refresh(void)
+{
+    int r;
+    for (r = 0; r < URROWS; r++) {
+        ln_clear();
+        if (r < g_ur[1]) {
+            ln_bytes(g_ur + 2 + r * URE, 16);
+            ln_s(S_U_SEP); ln_s(g_ur[2 + r * URE + 16] ? S_U_ADMIN : S_U_OPER);
+        }
+        ln_out(U_URLINES + r * URW, URW);
+    }
+}
+static void ur_tick(void)               /* users page timer: result of a pending add / delete / role change */
+{
+    int q = ui_get(U_USREQ), op = q & 0xFF, n = q >> 8;
+    if (!op) return;
+    ln_clear();
+    if (g_sinf == 3) {
+        ur_apply(op);
+        ln_s(op == 2 ? S_U_DELETED : S_U_SAVED); ln_bytes(g_unm, 16);
+        ui_set(U_USREQ, 0);
+    } else if (g_sinf == 7 || g_sinf == 9 || g_sinf == 10 || g_sinf == 12) {
+        ln_s(g_sinf == 7 ? S_U_EPASS : g_sinf == 10 ? S_U_EDENIED : g_sinf == 12 ? S_U_EEXISTS : S_U_EFAILED);
+        ui_set(U_USREQ, 0);
+    } else if (n >= 10) {
+        ln_s(S_U_ENOANSWER); ui_set(U_USREQ, 0);
+    } else { ui_set(U_USREQ, (u16)(((n + 1) << 8) | op)); return; }
+    ln_out(U_URMSG, MSGW);
+}
+
 static void lg_logic(int cmd)
 {
     int top = ui_get(U_LGTOP), n = lg_count();
     if (cmd != C_LG_CLEAR && cmd != C_LG_USBCLR) ui_set(U_PEND, 0);
     switch (cmd) {
     case C_LG_TICK:                    /* the login may take a moment: check again every tick, give up after ~4 s */
+        ur_tick(); ur_refresh();       /* (the users page uses the same timer tick) */
         if (!ui_get(U_LGREQ)) return;
         if (!g_usr[0]) { n = ui_get(U_LGREQ); ui_set(U_LGREQ, n >= 8 ? 0 : n + 1); return; }
         /* fall through: logged in */
@@ -2395,12 +2487,21 @@ int MacroMain()
     if (cmd >= C_LG_OPEN && cmd <= C_LG_LAST && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
     if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
+    g_ur_dirty = 0;
+    if (cmd == C_LG_TICK) {                 /* users page: registry, name / rights of the windows, system info code */
+        GetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
+        if (g_ur[0] != UR_MAGIC || g_ur[1] > URMAX) ur_seed();
+        GetMem(g_unm, @unm@, 0, 32);
+        g_urt = (u16)GetWord(@urt@, 0);
+        g_sinf = (u16)GetWord(@sinf@, 0);
+    }
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
     g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0;
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
+    if (g_ur_dirty) SetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
     rl_build();                           /* reagent lists of the bath windows follow the names */
     for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;
     if (n < BLN * BLW) SetMem(g_rl, @rl@, 0, BLN * BLW * 2);
