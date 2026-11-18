@@ -6,9 +6,11 @@ of every window gets one look:
   and Cyrillic; texts with CJK characters keep their font);
 - size by the height of the button: ≥ 100 px — 22, ≥ 50 — 20, ≥ 34 — 18, smaller — 16; smaller if the text does not
   fit the width (≈ 0.75 × size per character + 12 px) or the lines do not fit the height (1.25 × size per line), min 11.
+Not touched: the keyboard B_73 and the system windows B_29xxx — their sizes give the glyphs (FStudio «Graphic» fonts are
+built from the texts of the basic windows) to the keyboards / popups in Keyboard/ and System/ (18.11, glyphfix7.py).
 Buttons without a graphic (transparent ones over fields, the «X» of B_73) and colour tiles (other graphics) are not touched.
 Source is the project (HMI/); result in out/ (cleared first), then install.py. Running it again changes nothing."""
-import os, re, sys, glob, shutil, collections
+import os, re, sys, glob, shutil, collections, sqlite3
 sys.stdout.reconfigure(encoding='utf-8')
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TOOLS)
@@ -25,10 +27,16 @@ def tier(h):
 def fits(lines, size, w, h):
     return all(len(l) * 0.75 * size + 12 <= w for l in lines)   # lines of all states; height: nl below
 
+NAMES = {str(w).lower(): n for w, n in sqlite3.connect(os.path.join(ROOT, 'HMI', 'System', 'fs2.s3db')).execute('select WindowId, Name from WindowsInfo')}
+def glyph_donor(uid):
+    n = NAMES.get(uid, '')
+    return n == 'B_73' or (n.startswith('B_') and n[2:].isdigit() and int(n[2:]) >= 29000)
 shutil.rmtree(os.path.dirname(os.path.dirname(OUT)), ignore_errors=True)
 os.makedirs(OUT)
 stat = collections.Counter(); changed_files = 0; small = []
 for f in sorted(glob.glob(os.path.join(SRC, '*.wcfg'))):
+    if glyph_donor(os.path.basename(f)[:-5]):
+        continue
     s = open(f, encoding='utf-8-sig').read()
     parts = re.split(r'(?=<GraphicsBase i:type=)', s)
     ch = False
