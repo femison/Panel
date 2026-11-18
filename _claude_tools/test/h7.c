@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-unsigned short MEM[40][8000];
+unsigned short MEM[48][8000];
 int GetWord(int a,int off){return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
 void SetBit(int a,int off,int v){MEM[a][off]=(unsigned short)v;}

@@ -1,7 +1,7 @@
 /* count macro I/O calls per command */
 #include <stdio.h>
 #include <string.h>
-unsigned short MEM[40][8000]; int NC=0;
+unsigned short MEM[48][8000]; int NC=0;
 int GetWord(int a,int off){NC++;return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){NC++;MEM[a][off]=v;}
 void SetBit(int a,int off,int v){MEM[a][off]=(unsigned short)v;}
