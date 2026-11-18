@@ -168,6 +168,7 @@
 #define C_OB_LAST   109
 #define C_OB_ZP     141   /* manipulator one step Z+, Z- (absolute move, X / Y unchanged; pr_dev) */
 #define C_OB_ZM     142
+#define C_SV_OPEN   144   /* main menu "Service mode": admin (own registry / name Admin) -> window 8, else message (pr_main) */
 #define C_AG_OPEN   110   /* "Algorithms": open / refresh (reads the command registers) */
 #define C_AG_VAL    111   /* PROTOCOL_VALIDATE(U_AGN) of the protocols in the controller RAM */
 #define C_AG_SAVE   112   /* PROTOCOL_SAVE */
@@ -293,6 +294,7 @@
 #define URROWS   10
 #define U_URMSG  5300     /* MSGW: message of the users page */
 #define U_BTMSG  5350     /* MSGW: message line of the windows "Bath N" */
+#define U_MMMSG  5400     /* MSGW: message line of the main menu ("no access") */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -380,13 +382,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5400
+#define UIW 5450
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1787,6 +1789,25 @@ static void ur_seed(void)               /* the users of the project settings */
     }
     g_ur_dirty = 1;
 }
+
+static int usr_admin(void)              /* the logged-in user may use the service mode (project rights are not used:
+                                           on the panel they did not follow the project, 18.11) */
+{
+    static const char ad[] = "Admin";
+    int k, i;
+    if (!g_usr[0]) return 0;
+    for (i = 0; i < 8; i++) {
+        unsigned lo = (unsigned)(2 * i) < sizeof ad - 1 ? (unsigned char)ad[2 * i] : 0;
+        unsigned hi = (unsigned)(2 * i + 1) < sizeof ad - 1 ? (unsigned char)ad[2 * i + 1] : 0;
+        if (g_usr[i] != (u16)(lo | (hi << 8))) break;
+    }
+    if (i == 8) return 1;
+    for (k = 0; k < g_ur[1] && k < URMAX; k++) {
+        for (i = 0; i < 16 && g_ur[2 + k * URE + i] == (i < 8 ? g_usr[i] : 0); i++) ;
+        if (i == 16) return g_ur[2 + k * URE + 16] != 0;
+    }
+    return 0;
+}
 static void ur_apply(int op)            /* the system confirmed the operation: same change in the registry */
 {
     int k = ur_find(g_unm), i, n = g_ur[1];
@@ -1869,6 +1890,7 @@ static void lg_logic(int cmd)
         ln_clear(); ln_s(S_L_USBOK); ln_n(n, 1); ln_out(U_LGMSG, MSGW);
         return;
     case C_LG_USBCLR:
+        if (!usr_admin()) { ui_set(U_LGTOP, top); lg_refresh(S_NOACCESS); return; }
         if (!confirm(C_LG_USBCLR, 0)) { lg_refresh(S_L_USBCONF); return; }
         n = lg_usb(0);                 /* the whole journal is cleared, so the whole journal is written */
         if (n < 0) { lg_refresh(S_L_NOUSB); return; }
@@ -1880,6 +1902,7 @@ static void lg_logic(int cmd)
     case C_LG_UP: top = top >= LGROWS ? top - LGROWS : 0; break;
     case C_LG_DOWN: if (top + LGROWS < n) top += LGROWS; break;
     case C_LG_CLEAR:
+        if (!usr_admin()) { ui_set(U_LGTOP, top); lg_refresh(S_NOACCESS); return; }
         if (!confirm(C_LG_CLEAR, 0)) { ui_set(U_LGTOP, top); lg_refresh(S_L_CONF); return; }
         lg_clear();
         return;
@@ -2315,6 +2338,13 @@ static int pr_logic(void)
     if ((cmd >= C_OB_OPEN && cmd <= C_OB_LAST) || cmd == C_OB_ZP || cmd == C_OB_ZM) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
+    if (cmd == C_SV_OPEN) {           /* "Service mode" of the main menu */
+        ln_clear();
+        if (usr_admin()) ui_set(U_WSW, 8);   /* PLC control "switch base window" (LW7945): window 8 = service mode */
+        else ln_s(S_NOACCESS);
+        ln_out(U_MMMSG, MSGW);
+        return 0;
+    }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
     if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_WASH) { ln_clear(); ln_s(S_BT_NOWASH); ln_out(U_BTMSG, MSGW); return 0; }
@@ -2579,7 +2609,12 @@ int MacroMain()
 /*}DEV*/
     if (((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_DATE) && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
-    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK) GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
+    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK || cmd == C_SV_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR)
+        GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
+    if (cmd == C_SV_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR) {   /* own registry: role of the logged-in user */
+        GetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
+        if (g_ur[0] != UR_MAGIC || g_ur[1] > URMAX) ur_seed();
+    }
     g_ur_dirty = 0;
     if (cmd == C_LG_TICK) {                 /* users page: registry, name / rights of the windows, system info code */
         GetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
