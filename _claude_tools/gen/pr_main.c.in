@@ -143,7 +143,8 @@
 #define C_AL_CANCEL  68
 #define C_AN_ASK     69   /* U_ANR = rack -> text for the confirmation window B_78 */
 #define C_AN_RESUME  70   /* U_ANR = rack -> PROTOCOL_RESUME              */
-#define C_AN_LAST    70
+#define C_AN_TICK    71   /* window timer of B_6 (every 5 s): pr_dev runs with LW3000 = 0 -> refresh, messages stay */
+#define C_AN_LAST    71
 #define C_RG_OPEN    80   /* reagent page: read 4x40300.. and show (main menu -> B_3) */
 #define C_RG_BACK    81   /* back from the window "Reagent N": show (cached controller IDs) */
 #define C_RG_SET     82   /* "Set": write the IDs to 4x40300.. */
@@ -168,6 +169,7 @@
 #define C_OB_LAST   109
 #define C_OB_ZP     141   /* manipulator one step Z+, Z- (absolute move, X / Y unchanged; pr_dev) */
 #define C_OB_ZM     142
+#define C_MN_OPEN   146   /* B_4 "Manipulator": admin -> window 71, else message (pr_main) */
 #define C_SV_OPEN   144   /* main menu "Service mode": admin (own registry / name Admin) -> window 8, else message (pr_main) */
 #define C_AG_OPEN   110   /* "Algorithms": open / refresh (reads the command registers) */
 #define C_AG_VAL    111   /* PROTOCOL_VALIDATE(U_AGN) of the protocols in the controller RAM */
@@ -198,6 +200,7 @@
 #define C_SJ_LAST   133
 #define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
 #define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
+#define C_BT_FILL   145   /* "Bath N": fill (no controller command in the map yet: message only, pr_main) */
 #define C_BT_WASH   140   /* "Bath N": wash (no controller command in the map yet: message only, pr_main) */
 #define C_BT_DRAIN  139   /* "Bath N": drain (no controller command in the map yet: message only, pr_main) */
 #define C_LG_DATE   138   /* journal: show the entries of the date U_LGFD.U_LGFM (0 = any day / month) */
@@ -295,6 +298,7 @@
 #define U_URMSG  5300     /* MSGW: message of the users page */
 #define U_BTMSG  5350     /* MSGW: message line of the windows "Bath N" */
 #define U_MMMSG  5400     /* MSGW: message line of the main menu ("no access") */
+#define U_B4MSG  5450     /* MSGW: message line of "Baths" B_4 ("no access") */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -382,13 +386,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5450
+#define UIW 5500
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1434,10 +1438,12 @@ static void an_resume(int r)
 static void an_logic(int cmd)
 {
     int r = ui_get(U_ANR) ? 1 : 0, n;
-    if (cmd != C_AN_START) ui_set(U_APEND, 0);
+    if (cmd != C_AN_START && cmd != C_AN_TICK) ui_set(U_APEND, 0);
     switch (cmd) {
     case C_AN_OPEN:
         an_status_msg(0); an_status_msg(1);
+        break;
+    case C_AN_TICK:                    /* timer: rack panels and percent only, the message lines stay */
         break;
     case C_AN_CHOOSE:
         ui_set(U_ALCUR, an_sel(r));
@@ -2220,7 +2226,7 @@ static void rk_logic(int cmd)
 static int is_devcmd(int c)
 {
     return c == C_TODEV || c == C_FROMDEV || (c >= C_DEV_OPEN && c <= C_DEV_LAST) ||
-           c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME ||
+           c == C_AN_OPEN || c == C_AN_START || c == C_AN_ABORT || c == C_AN_RESUME || c == C_AN_TICK ||
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
            (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || c == C_OB_ZP || c == C_OB_ZM || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
@@ -2328,6 +2334,13 @@ static int pr_logic(void)
     if ((cmd >= C_OB_OPEN && cmd <= C_OB_LAST) || cmd == C_OB_ZP || cmd == C_OB_ZM) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
+    if (cmd == C_MN_OPEN) {           /* "Manipulator" of "Baths" */
+        ln_clear();
+        if (usr_admin()) ui_set(U_WSW, 71);  /* PLC control "switch base window": window 71 = manipulator */
+        else ln_s(S_NOACCESS);
+        ln_out(U_B4MSG, MSGW);
+        return 0;
+    }
     if (cmd == C_SV_OPEN) {           /* "Service mode" of the main menu */
         ln_clear();
         if (usr_admin()) ui_set(U_WSW, 8);   /* PLC control "switch base window" (LW7945): window 8 = service mode */
@@ -2338,6 +2351,7 @@ static int pr_logic(void)
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
     if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_WASH) { ln_clear(); ln_s(S_BT_NOWASH); ln_out(U_BTMSG, MSGW); return 0; }
+    if (cmd == C_BT_FILL) { ln_clear(); ln_s(S_BT_NOFILL); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
         if (cmd == C_BT_OPEN) { ln_clear(); ln_out(U_BTMSG, MSGW); }
         rl_build();
@@ -2522,7 +2536,8 @@ int MacroMain()
     for (n = 0; n < NREG; n++) { g_cv[n] = g_ui[U_CVOK] ? g_ui[U_CVC + n] : 0; g_cw[n] = -1; }
     g_dev_one = -1;
     if (!DEVMACRO && cmd == 0) cmd = g_ui[U_CMD] = C_LG_TICK;     /* pr_main run by the timer of the login page */
-    if (cmd == 0) return 0;                                         /* pr_dev without a code: nothing to do */
+    if (DEVMACRO && cmd == 0) cmd = g_ui[U_CMD] = C_AN_TICK;      /* pr_dev run by the window timer of "Analysis" */
+    if (cmd == 0) return 0;
     if (!cmd_allowed(cmd)) { g_ui[U_CMD] = 0; SetWord(@ui@, 0, 0); return 0; }
 /*DEV{*/
     /* pr_dev only: read the controller */
@@ -2537,14 +2552,14 @@ int MacroMain()
             for (n = 0; n < 3; n++) g_uid[U_VERR + n] = 1;
         }
     }
-    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
         GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);          /* rack state registers */
         GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
         g_ui[U_RSOK] = 1;
         for (n = 0; n <= 2 * RSW; n++) g_uid[U_RSC + n] = 1;
     }
-    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) {
+    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
         g_cv[R_P1] = GetWord(@an1_proto@, 0); g_cv[R_P2] = GetWord(@an2_proto@, 0);
         g_cv[R_RR] = GetWord(@rs_rack@, 0); g_cv[R_RC] = GetWord(@rs_cmd@, 0);
         g_cv[R_CR] = GetWord(@cn_rack@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
@@ -2595,13 +2610,13 @@ int MacroMain()
         g_ui[U_RKCV + 2] = (u16)GetWord(@rkc@, RKC_UNB);
         for (n = 0; n < 3; n++) g_uid[U_RKCV + n] = 1;
     }
-    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT) log_racks();
+    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) log_racks();
 /*}DEV*/
     if (((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_DATE) && cmd != C_LG_LOGIN && cmd != C_LG_LOGOUT)
         for (n = 0; n < LOGN; n++) GetMem(g_lall + n * LOGW, @lg@, n * LOGW, LOGW * 2);
-    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK || cmd == C_SV_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR)
+    if (cmd == C_LG_LOGIN || cmd == C_LG_LOGOUT || cmd == C_LG_TICK || cmd == C_SV_OPEN || cmd == C_MN_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR)
         GetMem(g_usr, @usr@, 0, 16);   /* logged-in user */
-    if (cmd == C_SV_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR) {   /* own registry: role of the logged-in user */
+    if (cmd == C_SV_OPEN || cmd == C_MN_OPEN || cmd == C_LG_CLEAR || cmd == C_LG_USBCLR) {   /* own registry: role of the logged-in user */
         GetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
         if (g_ur[0] != UR_MAGIC || g_ur[1] > URMAX) ur_seed();
     }
@@ -2634,7 +2649,7 @@ int MacroMain()
     for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
     g_ui[U_CVOK] = 1;
     for (n = 0; n <= NREG; n++) g_uid[U_CVC + n] = 1;
-    g_uid[U_AREAD] = 1; g_uid[U_CMD] = (cmd != C_LG_TICK); g_ui[U_CMD] = 0;   /* a tick leaves LW3000 alone */
+    g_uid[U_AREAD] = 1; g_uid[U_CMD] = (cmd != C_LG_TICK && cmd != C_AN_TICK); g_ui[U_CMD] = 0;   /* a tick leaves LW3000 alone */
     for (i = 0; i < UIW; ) {              /* write back only changed words, in runs of <= UICH */
         if (!g_uid[i]) { i++; continue; }
         n = i;
