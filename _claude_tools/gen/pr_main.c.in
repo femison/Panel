@@ -286,7 +286,8 @@
 #define U_LGREQ  4946     /* LW7946: "Login" writes 1; the timer ticks count up while SRW434 is still empty, 0 = done */
 #define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
 /* users page B_14: own list of users and roles (the system list shows rights only as numbers) */
-#define U_USREQ  4947     /* LW7947: pending user operation (low byte 1 add, 2 delete, 3 change role; high byte ticks) */
+#define U_USREQ  4947     /* LW7947: pending user operation (low byte 1 add, 2 delete, 3 change role = delete,
+                             4 = its second step: add again; high byte ticks) */
 #define U_URLINES 5000    /* URROWS x URW: "name - role" */
 #define URW      30
 #define URROWS   10
@@ -1644,6 +1645,7 @@ static u16 g_ur[2 + URMAX * URE];
 static int g_ur_dirty;
 static u16 g_unm[16];           /* SRW400: user name of the add / delete / role windows */
 static u16 g_urt;               /* SRW423: high word of the rights being set (bit 15 = right 32 = Admin) */
+static int g_sadd;              /* 1 = MacroMain writes SRW70 = 0 and SRB32 = 1 (add the user: 2nd step of a role change) */
 static u16 g_sinf;              /* SRW70: system information code (3 success, 7 password, 9 failed, 10 denied, 12 conflict) */
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
 static void ln_user(void)
@@ -1811,14 +1813,20 @@ static void ur_tick(void)               /* users page timer: result of a pending
     int q = ui_get(U_USREQ), op = q & 0xFF, n = q >> 8;
     if (!op) return;
     ln_clear();
-    if (g_sinf == 3) {
+    if (g_sinf == 3 && op == 3) {        /* role change: deleted; now add the same name with the new rights / password */
+        ui_set(U_USREQ, 4); g_sadd = 1;
+        return;
+    }
+    if (g_sinf == 3 || (op == 4 && n >= 6 && g_sinf != 7 && g_sinf != 9 && g_sinf != 10 && g_sinf != 12)) {
+        /* 2nd step of a role change: the system adds the user but does not report it in SRW70 (simulator 18.11:
+           the new password and the new rights work) -> no error within ~3 s = done */
         ur_apply(op);
         ln_s(op == 2 ? S_U_DELETED : S_U_SAVED); ln_bytes(g_unm, 16);
         ui_set(U_USREQ, 0);
     } else if (g_sinf == 7 || g_sinf == 9 || g_sinf == 10 || g_sinf == 12) {
         ln_s(g_sinf == 7 ? S_U_EPASS : g_sinf == 10 ? S_U_EDENIED : g_sinf == 12 ? S_U_EEXISTS : S_U_EFAILED);
         ui_set(U_USREQ, 0);
-    } else if (n >= 10) {
+    } else if (n >= 20) {
         ln_s(S_U_ENOANSWER); ui_set(U_USREQ, 0);
     } else { ui_set(U_USREQ, (u16)(((n + 1) << 8) | op)); return; }
     ln_out(U_URMSG, MSGW);
@@ -2573,9 +2581,10 @@ int MacroMain()
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0; g_sadd = 0;
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
+    if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }   /* role change, 2nd step: the system adds the user */
     if (g_ur_dirty) SetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
     rl_build();                           /* reagent lists of the bath windows follow the names */
     for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;

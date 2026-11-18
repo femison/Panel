@@ -977,6 +977,20 @@ def macro_addr(idx, name, abbr, main, reg, dev=LOCAL, devname='LOCAL: [внут�
             '<Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></WordAddress></MacroAddressInfo>') % (
         idx, LOCAL, uuid.uuid4(), name, abbr, devname, abbr, dev, uuid.uuid4(), main, reg, st)
 
+def macro_addr_bit(idx, name, abbr, main, reg):
+    """bit address of a macro (AddressType Bit; the word part stays a dummy LW0) — 18.11, SRB32"""
+    return ('<MacroAddressInfo><AddressIndex>%d</AddressIndex><AddressType>Bit</AddressType><BitAddress><Abbreviation>%s</Abbreviation>'
+            '<AddressLabelIsVisible>true</AddressLabelIsVisible><DataTypeIsVisible>true</DataTypeIsVisible><DeviceAndAbbreviation>LOCAL: [внутренняя память]:%s</DeviceAndAbbreviation>'
+            '<DeviceId>%s</DeviceId><Id>%s</Id><MainAddress>%d</MainAddress><RegisterId>%d</RegisterId><SpeedIsVisible>true</SpeedIsVisible><SysRegIsEnabled>true</SysRegIsEnabled>'
+            '<SysRegIsVisible>true</SysRegIsVisible><UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCount>1</WordCount>'
+            '<WordCountIsVisible>true</WordCountIsVisible><Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></BitAddress>'
+            '<Name>%s</Name><ReferenceCount>1</ReferenceCount><WordAddress><Abbreviation>LW0</Abbreviation><AddressLabelIsVisible>true</AddressLabelIsVisible>'
+            '<AddressType>Word</AddressType><DeviceAndAbbreviation>LOCAL: [внутренняя память]:LW0</DeviceAndAbbreviation><DeviceId>%s</DeviceId><Id>%s</Id>'
+            '<RegisterId>%d</RegisterId><SpeedIsVisible>true</SpeedIsVisible><SysRegIsEnabled>true</SysRegIsEnabled><SysRegIsVisible>true</SysRegIsVisible>'
+            '<UseStationReferenceIsVisible>true</UseStationReferenceIsVisible><WordCount>1</WordCount><WordCountIsVisible>true</WordCountIsVisible>'
+            '<Version>4</Version><TagName/><NewSubAddressIndexType>Constant</NewSubAddressIndexType></WordAddress></MacroAddressInfo>') % (
+        idx, abbr, abbr, LOCAL, uuid.uuid4(), main, reg, name, LOCAL, uuid.uuid4(), RID_LW)
+
 def macro_cfg(uid, name, src, addrs):
     code = esc(src.replace('\r\n', '\n')).replace('\n', '&#xD;\n')
     return ('<MacroInfo xmlns="http://schemas.flexem.com/fs/model/1" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
@@ -996,7 +1010,8 @@ def build_macros():
         'ur': ('RW1450', 1450, RID_RW, LOCAL, 'LOCAL: [внутренняя память]', False),     # свой список пользователей и ролей
         'unm': ('SRW400', 400, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),    # имя в окнах добавления / удаления / роли
         'urt': ('SRW423', 423, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),    # права нового пользователя, старшее слово: бит 15 = право 32 (Admin)
-        'sinf': ('SRW70', 70, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),     # код системного сообщения (3 = успешно)     # пункты списков реагентов окон «Ванночка N»
+        'sinf': ('SRW70', 70, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),
+        'sadd': ('SRB32', 32, 257, LOCAL, 'LOCAL: [внутренняя память]', False),          # бит «добавить пользователя» (2-й шаг смены роли)     # код системного сообщения (3 = успешно)     # пункты списков реагентов окон «Ванночка N»
         'rkbuf': ('LW9210', 9210, RID_LW, LOCAL, 'LOCAL: [внутренняя память]', False),
         'rkidx': ('LW9201', 9201, RID_LW, LOCAL, 'LOCAL: [внутренняя память]', False),
         'dev': ('4X50000', 50000, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
@@ -1029,7 +1044,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'sadd', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:
@@ -1041,7 +1056,10 @@ def build_macros():
         addrs = []
         for k in [k for k in order if k in used]:
             abbr, main, reg, devid, dn, stn = table[k]
-            addrs.append(macro_addr(len(addrs) + 1, k, abbr, main, reg, devid, dn, stn))
+            if reg == 257:      # SRB: bit
+                addrs.append(macro_addr_bit(len(addrs) + 1, k, abbr, main, reg))
+            else:
+                addrs.append(macro_addr(len(addrs) + 1, k, abbr, main, reg, devid, dn, stn))
         open('%s/HMI/Macro/%s.cfg' % (OUT, uid), 'w', encoding='utf-8', newline='').write(macro_cfg(uid, name, src, addrs))
     # patch rk_key / rk_bs: allow rk_idx == 100 (protocol name, buffer only)
     for f in ['a1f0c2d3-0002-4a5b-8c6d-7e8f9a0b1c2d.cfg', 'a1f0c2d3-0003-4a5b-8c6d-7e8f9a0b1c2d.cfg']:

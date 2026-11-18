@@ -3,6 +3,7 @@
 #include <stdlib.h>
 int GetWord(int a, int off);
 void SetWord(int a, int off, unsigned short v);
+void SetBit(int a, int off, int v);
 void GetMem(void *d, int a, int off, int bytes);
 void SetMem(void *s, int a, int off, int bytes);
 #define AN1_proto 10

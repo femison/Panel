@@ -3,6 +3,7 @@
 unsigned short MEM[40][8000];
 int GetWord(int a,int off){return MEM[a][off];}
 void SetWord(int a,int off,unsigned short v){MEM[a][off]=v;}
+void SetBit(int a,int off,int v){MEM[a][off]=(unsigned short)v;}
 void GetMem(void*d,int a,int off,int b){memcpy(d,&MEM[a][off],b);}
 void SetMem(void*s,int a,int off,int b){memcpy(&MEM[a][off],s,b);}
 int MacroMain();
@@ -137,7 +138,7 @@ int main(){
  memset(MEM[36], 0, 32); MEM[36][0] = 'o' | ('p' << 8); MEM[36][1] = 'e' | ('r' << 8); MEM[37][0] = 0x0001;
  MEM[38][0] = 0; MEM[0][4947] = 1; cmd(0); printf("  pending after 1 tick: %04X (expect 0101)\n", MEM[0][4947]);
  MEM[38][0] = 3; cmd(0); UR("add oper (operator), system says 3");
- MEM[37][0] = 0x8001; MEM[38][0] = 3; MEM[0][4947] = 3; cmd(0); UR("role of oper -> Admin");
+ MEM[37][0] = 0x8001; MEM[38][0] = 3; MEM[0][4947] = 3; MEM[39][0] = 0; cmd(0); printf("  role step 1 (deleted): pending %04X SRW70 %u SRB32 %u (expect 0004 0 1)\n", MEM[0][4947], MEM[38][0], MEM[39][0]); { int t; for (t = 0; t < 7; t++) cmd(0); } UR("role of oper -> Admin (no code from the system, 7 ticks)");
  MEM[38][0] = 12; MEM[0][4947] = 1; cmd(0); UR("add again: system says 12 (conflict)");
  MEM[38][0] = 3; MEM[0][4947] = 2; cmd(0); UR("delete oper");
  }
