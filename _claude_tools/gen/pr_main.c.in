@@ -168,6 +168,7 @@
 #define C_OB_LAST   109
 #define C_OB_ZP     141   /* manipulator one step Z+, Z- (absolute move, X / Y unchanged; pr_dev) */
 #define C_OB_ZM     142
+#define C_UR_RESET  143   /* login page: "reset users" (2 presses within ~10 s): SRB35 = 1, users as in the project (pr_main) */
 #define C_AG_OPEN   110   /* "Algorithms": open / refresh (reads the command registers) */
 #define C_AG_VAL    111   /* PROTOCOL_VALIDATE(U_AGN) of the protocols in the controller RAM */
 #define C_AG_SAVE   112   /* PROTOCOL_SAVE */
@@ -293,6 +294,8 @@
 #define URROWS   10
 #define U_URMSG  5300     /* MSGW: message of the users page */
 #define U_BTMSG  5350     /* MSGW: message line of the windows "Bath N" */
+#define U_RSTMSG 5400     /* MSGW: message line of the login page (reset users) */
+#define U_RSTP   5440     /* reset users: 1st press done, ticks left for the 2nd */
 #define U_QCH    4944     /* 1 = the exit dialog (B_75/80/81/83) has changes: Yes/No/Cancel shown; 0: Exit/Stay shown */
 #define U_PO     4920     /* PAR_MAX: values as read from / written to the controller (moved from 2816 on 12.11) */
 #define U_PPAGE  2832     /* 0 = settings, 1 = parameters (set by the menu button) */
@@ -380,13 +383,13 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5400
+#define UIW 5450
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
    45 controller reagent IDs, 56 service pages, 59 object window, 62 algorithms inputs, 66 journal page, 74 rack state cache,
    75 racks page inputs, 89 service journal page, 98 percent fields + service pages values U_PO */
-static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107 };
+static const unsigned char UI_READ[] = { 0, 8, 9, 15, 17, 24, 35, 36, 44, 45, 56, 59, 62, 66, 74, 75, 89, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108 };
 static u16 g_ui[UIW];
 static u16 g_st[NSLOT * SLOTW];
 static u16 g_stdirty[NSLOT];
@@ -1645,6 +1648,7 @@ static u16 g_ur[2 + URMAX * URE];
 static int g_ur_dirty;
 static u16 g_unm[16];           /* SRW400: user name of the add / delete / role windows */
 static u16 g_urt;               /* SRW423: high word of the rights being set (bit 15 = right 32 = Admin) */
+static int g_srst;              /* 1 = MacroMain writes SRB35 = 1 (restore the users of the project) */
 static int g_sadd;              /* 1 = MacroMain writes SRW70 = 0 and SRB32 = 1 (add the user: 2nd step of a role change) */
 static u16 g_sinf;              /* SRW70: system information code (3 success, 7 password, 9 failed, 10 denied, 12 conflict) */
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
@@ -1839,6 +1843,10 @@ static void lg_logic(int cmd)
     switch (cmd) {
     case C_LG_TICK:                    /* the login may take a moment: check again every tick, give up after ~4 s */
         ur_tick(); ur_refresh();       /* (the users page uses the same timer tick) */
+        if (ui_get(U_RSTP)) {          /* reset users: the 2nd press did not come in time */
+            ui_set(U_RSTP, ui_get(U_RSTP) - 1);
+            if (!ui_get(U_RSTP)) { ln_clear(); ln_out(U_RSTMSG, MSGW); }
+        }
         if (!ui_get(U_LGREQ)) return;
         if (!g_usr[0]) { n = ui_get(U_LGREQ); ui_set(U_LGREQ, n >= 8 ? 0 : n + 1); return; }
         /* fall through: logged in */
@@ -2305,6 +2313,17 @@ static int pr_logic(void)
     if ((cmd >= C_OB_OPEN && cmd <= C_OB_LAST) || cmd == C_OB_ZP || cmd == C_OB_ZM) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
+    if (cmd == C_UR_RESET) {          /* 1st press: ask; 2nd press: SRB35 = 1, own registry = Admin / user2 again */
+        ln_clear();
+        if (ui_get(U_RSTP)) {
+            ui_set(U_RSTP, 0); g_srst = 1; ur_seed();
+            ln_s(S_U_RST_DONE); log_line();
+        } else {
+            ui_set(U_RSTP, 20); ln_s(S_U_RST_ASK);
+        }
+        ln_out(U_RSTMSG, MSGW);
+        return 0;
+    }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
     if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_WASH) { ln_clear(); ln_s(S_BT_NOWASH); ln_out(U_BTMSG, MSGW); return 0; }
@@ -2581,10 +2600,11 @@ int MacroMain()
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0; g_sadd = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0; g_sadd = 0; g_srst = 0;
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
-    if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }   /* role change, 2nd step: the system adds the user */
+    if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }
+    if (g_srst) SetBit(@srst@, 0, 1);          /* restore the users of the project settings */   /* role change, 2nd step: the system adds the user */
     if (g_ur_dirty) SetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
     rl_build();                           /* reagent lists of the bath windows follow the names */
     for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;

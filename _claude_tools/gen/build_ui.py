@@ -1011,7 +1011,8 @@ def build_macros():
         'unm': ('SRW400', 400, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),    # имя в окнах добавления / удаления / роли
         'urt': ('SRW423', 423, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),    # права нового пользователя, старшее слово: бит 15 = право 32 (Admin)
         'sinf': ('SRW70', 70, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),
-        'sadd': ('SRB32', 32, 257, LOCAL, 'LOCAL: [внутренняя память]', False),          # бит «добавить пользователя» (2-й шаг смены роли)     # код системного сообщения (3 = успешно)     # пункты списков реагентов окон «Ванночка N»
+        'sadd': ('SRB32', 32, 257, LOCAL, 'LOCAL: [внутренняя память]', False),
+        'srst': ('SRB35', 35, 257, LOCAL, 'LOCAL: [внутренняя память]', False),          # бит «восстановить пользователей проекта»          # бит «добавить пользователя» (2-й шаг смены роли)     # код системного сообщения (3 = успешно)     # пункты списков реагентов окон «Ванночка N»
         'rkbuf': ('LW9210', 9210, RID_LW, LOCAL, 'LOCAL: [внутренняя память]', False),
         'rkidx': ('LW9201', 9201, RID_LW, LOCAL, 'LOCAL: [внутренняя память]', False),
         'dev': ('4X50000', 50000, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
@@ -1044,7 +1045,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'sadd', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'sadd', 'srst', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:
