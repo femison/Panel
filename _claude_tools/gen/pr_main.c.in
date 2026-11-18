@@ -1647,12 +1647,6 @@ static u16 g_ur[2 + URMAX * URE];
 static int g_ur_dirty;
 static u16 g_unm[16];           /* SRW400: user name of the add / delete / role windows */
 static u16 g_urt;               /* SRW423: high word of the rights being set (bit 15 = right 32 = Admin) */
-/* Version of the users of the project settings (HMI/System/UserPermissionConfigInfo.cfg). The panel keeps its own
-   user list over downloads; when RW1449 differs from UR_VER, the login page timer restores the project users once
-   (SRB35 = 1) and stores UR_VER. Increase UR_VER when the users / rights of the project change. */
-#define UR_VER 0x5501
-static u16 g_urv;               /* RW1449: UR_VER of the last restore */
-static int g_srst;              /* 1 = MacroMain writes SRB35 = 1 (restore the users of the project) */
 static int g_sadd;              /* 1 = MacroMain writes SRW70 = 0 and SRB32 = 1 (add the user: 2nd step of a role change) */
 static u16 g_sinf;              /* SRW70: system information code (3 success, 7 password, 9 failed, 10 denied, 12 conflict) */
 static u16 g_usr[8];                  /* SRW434: name of the logged-in user, 2 single-byte characters a word */
@@ -1866,10 +1860,6 @@ static void lg_logic(int cmd)
     switch (cmd) {
     case C_LG_TICK:                    /* the login may take a moment: check again every tick, give up after ~4 s */
         ur_tick(); ur_refresh();       /* (the users page uses the same timer tick) */
-        if (g_urv != UR_VER) {         /* first start after a download with other project users: take them from the project */
-            g_srst = 1; ur_seed();
-            ln_clear(); ln_s(S_U_RST_DONE); log_line();
-        }
         if (!ui_get(U_LGREQ)) return;
         if (!g_usr[0]) { n = ui_get(U_LGREQ); ui_set(U_LGREQ, n >= 8 ? 0 : n + 1); return; }
         /* fall through: logged in */
@@ -2622,16 +2612,15 @@ int MacroMain()
         GetMem(g_unm, @unm@, 0, 32);
         g_urt = (u16)GetWord(@urt@, 0);
         g_sinf = (u16)GetWord(@sinf@, 0);
-        g_urv = (u16)GetWord(@urv@, 0);
+
     }
     if (cmd >= C_SJ_OPEN && cmd <= C_SJ_LAST)
         for (n = 0; n < LOGN; n++) GetMem(g_sall + n * LOGW, @sj@, n * LOGW, LOGW * 2);
 
-    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0; g_sadd = 0; g_srst = 0;
+    g_rg_write = 0; g_ps_write = 0; g_ob_write = 0; g_mv_write = 0; g_rk_send = 0; g_usr_clear = 0; g_bt_write = 0; g_sadd = 0;
     pr_logic();
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
-    if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }
-    if (g_srst) { SetBit(@srst@, 0, 1); SetWord(@urv@, 0, UR_VER); }   /* restore the users of the project settings, once */   /* role change, 2nd step: the system adds the user */
+    if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }   /* role change, 2nd step: the system adds the user */
     if (g_ur_dirty) SetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
     rl_build();                           /* reagent lists of the bath windows follow the names */
     for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;

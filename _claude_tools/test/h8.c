@@ -154,7 +154,6 @@ int main(){
  memset(MEM[31], 0, 32); MEM[31][0] = 'A' | ('d' << 8); MEM[31][1] = 'm' | ('i' << 8); MEM[31][2] = 'n'; MEM[0][4945] = 0; cmd(144); printf("=== service mode, Admin: window %u (expect 8)\n", MEM[0][4945]);
  memset(MEM[31], 0, 32); MEM[31][0] = 'u' | ('s' << 8); MEM[31][1] = 'e' | ('r' << 8); MEM[31][2] = '2'; MEM[0][4945] = 0; cmd(144); printf("  user2 (operator): window %u, msg: ", MEM[0][4945]); pw(U(5400), 40);
  cmd(123); printf("  journal clear by user2: "); pw(U(3650), 40);
- MEM[39][0] = 0; MEM[40][0] = 0; cmd(0); printf("=== users of the project, 1st start: SRB35 %u ver %04X (expect 1 5501)\n", MEM[39][0], MEM[40][0]); MEM[39][0] = 0; cmd(0); printf("  2nd start: SRB35 %u (expect 0)\n", MEM[39][0]);
  cmd(139); printf("=== drain: "); pw(U(5350), 40); cmd(140); printf("=== wash: "); pw(U(5350), 40); cmd(135); printf("  after reopening: ["); pw(U(5350), 40);
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  return 0;}
