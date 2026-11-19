@@ -409,7 +409,7 @@ def spread(items, x0=5, width=470, gap_max=10):
 L_OK, L_BAD = ('#FFDDF2DD', '#FF006E00'), ('#FFFFDADA', '#FFC00000')
 L_OFF, L_BUSY = ('#FFE8E8E8', '#FF707070'), ('#FFFFEEBB', '#FF8A5200')
 # status bar: (text, address, register, state for bit 0, state for bit 1) - Modbus map (docs/Карта Modbus.xlsx)
-STATUS_ROW1 = [('Затопление', 10030, RID_1X, L_OK, L_BAD),     # 1x10030 протечка в прибор
+STATUS_ROW1 = [('Протечка', 10030, RID_1X, L_OK, L_BAD),     # 1x10030 протечка в прибор
                ('Вентиляция', 10034, RID_1X, L_BAD, L_OK),     # 1x10034 поток воздуха на выходе
                ('Вода', 10031, RID_1X, L_BAD, L_OK),           # 1x10031 прессостат подачи воды
                ('220 В', 10035, RID_1X, L_BAD, L_OK),          # 1x10035 наличие 220 В
@@ -1315,7 +1315,7 @@ def flood_banner(X=0, Y=105, w=480, h=56):
     x = subst(x, '<BackgroundFillColor>#FFFF0000</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
     x = subst(x, '<BackgroundFillColor>#FF00FF00</BackgroundFillColor>', ['<BackgroundFillColor>#FFD00000</BackgroundFillColor>'])
     x = subst(x, '<FontColor>#FF000000</FontColor>', ['<FontColor>#FFFFFFFF</FontColor>', '<FontColor>#FFFFFFFF</FontColor>'])
-    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ЗАТОПЛЕНИЕ ПРИБОРА!')] * 2)
+    x = subst(x, '<Text/>', ['<Text>%s</Text>' % esc('ПРОТЕЧКА В ПРИБОРЕ!')] * 2)
     x = font_size(x, 26)
     x = subst(x, '<Settings><ConditionControl/></Settings>', [flood_cond()])
     return x.replace('<Comment/>', FLOOD_MARK, 1)
