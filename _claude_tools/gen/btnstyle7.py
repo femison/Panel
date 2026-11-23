@@ -50,6 +50,8 @@ for f in sorted(glob.glob(os.path.join(SRC, '*.wcfg'))):
         m = re.search(r'<Position><Height>([\d.]+)</Height>.*?<Width>([\d.]+)</Width>', p)
         h, w = float(m.group(1)), float(m.group(2))
         size = tier(h)
+        if os.path.basename(f) == 'ad16075d-af58-45b3-8b28-deba24a30061.wcfg' and 'Сервисный режим' in texts:
+            size = min(size, 18)  # leave room for the visible bevel of the main menu tile
         lines = [l for t in texts for l in t.replace('&#xD;', '').split('\n') if l.strip()]
         nl = max(len([l for l in t.replace('&#xD;', '').split('\n') if l.strip()]) for t in texts)
         while size > 11 and not (fits(lines, size, w, h) and nl * 1.25 * size <= h + 2):

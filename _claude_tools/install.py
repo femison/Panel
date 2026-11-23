@@ -1,10 +1,14 @@
 """Copy _claude_tools/out into the project (HMI/...). Every overwritten file is backed up first into
 _backup_before_protocols/<date-time>/. FStudio must be closed (otherwise it overwrites the files on save)."""
-import os, sys, shutil, time
+import argparse, os, sys, shutil, time
 sys.stdout.reconfigure(encoding='utf-8')
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
-OUT = os.path.join(TOOLS, 'out')
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--source', default=os.path.join(TOOLS, 'out'))
+parser.add_argument('--force', action='store_true')
+args = parser.parse_args()
+OUT = os.path.abspath(args.source)
 if not os.path.isdir(os.path.join(OUT, 'HMI')): sys.exit('run build.py first')
 if os.name == 'nt':     # the editor (FStudio / "ONI Visual Studio") must be closed, otherwise it overwrites the files
     import subprocess
@@ -12,7 +16,7 @@ if os.name == 'nt':     # the editor (FStudio / "ONI Visual Studio") must be clo
                         'Get-Process | Where-Object { $_.MainWindowTitle -match "fsprj|Visual Studio|FStudio|Flexem" '
                         '-or $_.ProcessName -match "^(fstudio|flexem|fsstudio|oni)" } | ForEach-Object { $_.ProcessName }'],
                        capture_output=True, text=True)
-    if r.stdout.strip() and '--force' not in sys.argv:
+    if r.stdout.strip() and not args.force:
         sys.exit('editor is running (%s): close it WITHOUT saving, then run install.py again' % r.stdout.split())
 bak = os.path.join(ROOT, '_backup_before_protocols', time.strftime('%Y%m%d-%H%M%S'))
 pairs = []

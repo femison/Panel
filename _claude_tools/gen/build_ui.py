@@ -556,6 +556,7 @@ WIN_SERV = 'd88cedee-c5dd-43d3-bdf8-443555d8c35e'    # B_8 Сервисный р
 WIN_PASK = '7e2b9c41-5a1d-4f3e-9b81-0c1d2e3f4a81'    # B_81 new popup: save changes?
 U_PV, U_PPAGE, U_PMSG, U_PQ = 2800, 2832, 2840, 2880  # pr_main.c.in service pages
 LB_EDIT = 100                                         # LB100 = editing allowed (as in the FStudio-made windows)
+PS_DISCARD = 147                                      # C_PS_DISCARD in pr_main.c.in, local memory only
 # rows: (label, register 4x400nn) - the order must match PAR_OFF in pr_main.c.in
 SET_ROWS = [('Время нагрева при включении, с', 40100), ('Допустимое отклонение t, °C×0,1', 40101),
             ('Уровень осушки начальный, мм×0,1', 40102), ('Уровень осушки конечный, мм×0,1', 40103),
@@ -581,6 +582,9 @@ def a_bit(addr, on):
             '<NewSubAddressIndexType>Constant</NewSubAddressIndexType><Version>4</Version><Length>1</Length></Raw><RecipeAddress/>'
             '<RecipePath/><UnionKey/><AddressLength>1</AddressLength><Version>5</Version><OccupiedWord>1</OccupiedWord></Address>'
             '%s<PulseWidth>2</PulseWidth></SwitchActionBase>') % (LOCAL, addr, '' if on else '<FuncType>Off</FuncType>')
+
+def ps_leave_without_saving():
+    return [a_bit(LB_EDIT, False)] + cmd(PS_DISCARD) + [a_window(WIN_SERV), a_window(WIN_PASK, 'Close')]
 
 def numinput_lb(win, X, Y, w, h, addr, size=12, dec=0):
     x = set_pos(T_NUM_LB, X, Y, w, h)
@@ -625,7 +629,7 @@ def build_par_ask():
     field(w, 12, 36, 376, 26, UI + U_PQ + 40, 40, 14, plate=False)
     out = [a_bit(LB_EDIT, False), a_window(WIN_SERV), a_window(WIN_PASK, 'Close')]
     button(w, 10, 72, 122, 44, 'Да', cmd(93) + out, 15)
-    button(w, 139, 72, 122, 44, 'Нет', out, 15)
+    button(w, 139, 72, 122, 44, 'Нет', ps_leave_without_saving(), 15)
     button(w, 268, 72, 122, 44, 'Отмена', [a_window(WIN_PASK, 'Close')], 15)
     return window_xml(WIN_PASK, 81, 'Сохранить изменения?', w, 400, 128, popup=True, bg='#FFF6F6FA')
 

@@ -156,6 +156,7 @@
 #define C_PS_ASK     92   /* "Exit": text for the popup B_81 */
 #define C_PS_YES     93   /* B_81 "Yes": write if changed */
 #define C_PS_LAST    93
+#define C_PS_DISCARD 147  /* B_81 "Exit without saving": reset the panel draft only */
 #define C_OB_OPEN   100   /* U_OBJ = object: read its coordinates (+ reagent ID of a bath) */
 #define C_OB_SAVE   101   /* write X, Y (+ ID) of the object */
 #define C_OB_XM     102   /* manipulator one step X-, X+, Y+, Y- (absolute move 4x41001..41004) */
@@ -1981,29 +1982,24 @@ static int ps_changed(void)
     return 0;
 }
 static void ps_msg(const u16 *s) { ln_clear(); ln_s(s); ln_out(U_PMSG, MSGW); }
-static void ps_write(void)            /* the write itself is done in MacroMain (pr_dev) */
+/*DEV{*/
+static void ps_confirm_word(int pg, int i, u16 value)
 {
-    int i;
-    int pg = ps_page();
-    g_ps_write = 1;
-    log_s(pg ? S_L_PARAMS : S_L_SETS);
-    for (i = 0; i < PAR_N[pg]; i++) {
-        if (ui_get(U_PV + i) == ui_get(U_PO + i)) continue;
-        ln_clear(); ln_s(pg ? S_J_PAR : S_J_SET); ln_n(40000 + PAR_OFF[pg][i], 5); ln_s(S_J_COLON);
-        ln_n(ui_get(U_PO + i), 1); ln_c(0x2192); ln_n(ui_get(U_PV + i), 1); slog_line(SJ_CHANGE);
-    }
-    for (i = 0; i < PAR_MAX; i++) ui_set(U_PO + i, ui_get(U_PV + i));
+    ln_clear(); ln_s(pg ? S_J_PAR : S_J_SET); ln_n(40000 + PAR_OFF[pg][i], 5); ln_s(S_J_COLON);
+    ln_n(ui_get(U_PO + i), 1); ln_c(0x2192); ln_n(value, 1); slog_line(SJ_CHANGE);
+    ui_set(U_PO + i, value);
 }
+/*}DEV*/
 static void ps_logic(int cmd)
 {
-    int ch = ps_changed();
+    int i, ch = ps_changed();
     switch (cmd) {
     case C_PS_OPEN:                   /* the registers were read into U_PO / U_PV in MacroMain */
         ps_msg(ui_get(U_PRD) ? S_P_HELLO : S_P_NOREAD);
         return;
     case C_PS_SAVE:
         if (!ui_get(U_PRD)) { ps_msg(S_P_NOREAD); return; }
-        if (ch) { ps_write(); ps_msg(S_R_SET); } else ps_msg(S_R_Q3);
+        if (ch) g_ps_write = 1; else ps_msg(S_R_Q3);
         return;
     case C_PS_ASK:
         ui_set(U_QCH, ch ? 1 : 0);
@@ -2012,7 +2008,12 @@ static void ps_logic(int cmd)
         ln_clear(); ln_s(ch ? S_R_Q2 : S_P_Q4); ln_out(U_PQ + MSGW, MSGW);
         return;
     case C_PS_YES:
-        if (ch) ps_write();
+        if (ch) g_ps_write = 1;
+        return;
+    case C_PS_DISCARD:
+        for (i = 0; i < PAR_MAX; i++)
+            ui_set(U_PV + i, ui_get(U_PRD) ? ui_get(U_PO + i) : 0);
+        ui_set(U_QCH, 0);
         return;
     }
 }
@@ -2330,7 +2331,7 @@ static int pr_logic(void)
 
     if (cmd >= C_AN_OPEN && cmd <= C_AN_LAST) { storage_init(); an_logic(cmd); return 0; }
     if (cmd >= C_RG_OPEN && cmd <= C_RG_LAST) { rg_logic(cmd); return 0; }
-    if (cmd >= C_PS_OPEN && cmd <= C_PS_LAST) { ps_logic(cmd); return 0; }
+    if ((cmd >= C_PS_OPEN && cmd <= C_PS_LAST) || cmd == C_PS_DISCARD) { ps_logic(cmd); return 0; }
     if ((cmd >= C_OB_OPEN && cmd <= C_OB_LAST) || cmd == C_OB_ZP || cmd == C_OB_ZM) { ob_logic(cmd); return 0; }
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { storage_init(); ag_logic(cmd); return 0; }
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) { rk_logic(cmd); return 0; }
@@ -2643,9 +2644,27 @@ int MacroMain()
 /*DEV{*/
     sj_cmd_errors();
     for (n = 0; n < NBATH; n++) if (g_bt_write & (1L << n)) SetWord(@bath@, n, g_bath[n]);   /* bath lists: changed IDs */
+    if (g_ps_write) {
+        int pg = ps_page();
+        for (i = 0; i < PAR_N[pg]; i++) {
+            u16 value = ui_get(U_PV + i);
+            u16 actual[1];
+            int offset = PAR_OFF[pg][i];
+            if (value == ui_get(U_PO + i)) continue;
+            actual[0] = (u16)~value;  /* an unchanged buffer cannot confirm the write */
+            SetWord(@par@, offset, value);
+            GetMem(actual, @par@, offset, 2);
+            if (actual[0] == value) ps_confirm_word(pg, i, value);
+        }
+        if (ps_changed()) ps_msg(S_P_SAVE_FAILED);
+        else {
+            log_s(pg ? S_L_PARAMS : S_L_SETS);
+            ps_msg(S_R_SET);
+        }
+    }
 /*}DEV*/
 
-    /* panel memory first (screen updates at once), the controller after it */
+    /* publish panel values, including the confirmed settings/parameters snapshot */
     for (n = 0; n < NREG; n++) g_ui[U_CVC + n] = g_cv[n];
     g_ui[U_CVOK] = 1;
     for (n = 0; n <= NREG; n++) g_uid[U_CVC + n] = 1;
@@ -2678,13 +2697,6 @@ int MacroMain()
 /*DEV{*/
     /* pr_dev only: write the controller */
     if (g_rg_write) SetMem(g_reag, @reag@, 0, REAG_MAX * 2);     /* "Set" / "Yes" only */
-    if (g_ps_write) {                 /* service page "Save" / "Yes": write in runs */
-        int pg = g_ui[U_PPAGE] ? 1 : 0, k;
-        for (i = 0; i < PAR_N[pg]; i = k) {
-            for (k = i + 1; k < PAR_N[pg] && PAR_OFF[pg][k] == PAR_OFF[pg][k - 1] + 1; k++) ;
-            SetMem(g_ui + U_PV + i, @par@, PAR_OFF[pg][i], (k - i) * 2);
-        }
-    }
     if (g_ob_write) {                 /* object: X, Y (+ reagent ID of a bath) */
         int o = g_ui[U_OBJ] < NOBJ ? g_ui[U_OBJ] : 0;
         SetMem(g_ui + U_OX, @par@, ob_xreg(o), 4);
