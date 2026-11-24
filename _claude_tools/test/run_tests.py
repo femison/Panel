@@ -6,7 +6,7 @@ T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(T), 'gen'))
 import build_macro
 # address token -> fake memory bank used by the harnesses
-m = {'ui': 0, 'dev': 1, 'st': 2, 'rn': 3, 'stm': 4, 'rkbuf': 5, 'rkidx': 6, 'reag': 20, 'bath': 21, 'par': 22, 'pos': 23, 'mv': 19, 'clk': 24, 'lg': 25, 'lgh': 26, 'rk1': 27, 'rk2': 28, 'verr': 29, 'rkc': 30, 'usr': 31, 'sj': 32, 'sjh': 33, 'rl': 34, 'ur': 35, 'unm': 36, 'urt': 37, 'sinf': 38, 'sadd': 39, 'srst': 39, 'urv': 40}
+m = {'ui': 0, 'dev': 1, 'st': 2, 'rn': 3, 'stm': 4, 'rkbuf': 5, 'rkidx': 6, 'reag': 20, 'bath': 21, 'par': 22, 'pos': 23, 'mv': 19, 'clk': 24, 'lg': 25, 'lgh': 26, 'rk1': 27, 'rk2': 28, 'verr': 29, 'rkc': 30, 'usr': 31, 'sj': 32, 'sjh': 33, 'rl': 34, 'ur': 35, 'unm': 36, 'urt': 37, 'sinf': 38, 'sadd': 39, 'srst': 39, 'urv': 40, 'btc': 41}
 for i, k in enumerate(['pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd', 'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd',
                        'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']): m[k] = 7 + i
 for dev, name in [(False, 'loc'), (True, 'dev')]:

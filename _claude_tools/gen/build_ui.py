@@ -103,7 +103,7 @@ def a_window(wid, functype=None):
     return ('<SwitchActionBase i:type="WindowOperSwitchAction">%s<Function>Window</Function>'
             '<IsAutoPopupPasswordWindow>true</IsAutoPopupPasswordWindow><Window>%s</Window></SwitchActionBase>') % (ft, wid)
 
-DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 67, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 71, 135, 136, 141, 142}   # must match is_devcmd() in pr_main.c.in
+DEV_CODES = {10, 11, 12, 13, 14, 15, 60, 62, 63, 67, 70, 80, 82, 84, 90, 91, 93, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 71, 135, 136, 139, 140, 141, 142, 145}   # must match is_devcmd() in pr_main.c.in
 
 def cmd(code, *extra_before):
     """actions: [extra words] + cmd word + macro (pr_dev for commands that talk to the controller)"""
@@ -1028,6 +1028,7 @@ def build_macros():
         'mv': ('4X41001', 41001, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # перемещение (абсолют): X, Y, Z, команда 41004
         'verr': ('3X30340', 30340, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),    # ошибка проверки: протокол, шаг, поле
         'rk1': ('3X30300', 30300, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 1: состояние .. статус START (10 слов)
+        'btc': ('4X41121', 41121, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),  
         'rkc': ('4X41091', 41091, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # загрузка/выгрузка штатива 41091..41112 (смещения)
         'rk2': ('3X30316', 30316, RID_3X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),     # штатив 2
         'clk': ('SRW0', 0, RID_SRW, LOCAL, 'LOCAL: [внутренняя память]', False),
@@ -1050,7 +1051,7 @@ def build_macros():
         'cn_rack': ('4X41081', 41081, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
         'cn_cmd': ('4X41082', 41082, RID_4X, DEV, 'Device2:[МестныеCOM4:ONI K800]', True),
     }
-    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'sadd', 'srst', 'urv', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
+    order = ['ui', 'st', 'stm', 'rn', 'rl', 'ur', 'unm', 'urt', 'sinf', 'sadd', 'srst', 'urv', 'rkbuf', 'rkidx', 'clk', 'usr', 'lg', 'lgh', 'sj', 'sjh', 'dev', 'reag', 'bath', 'par', 'pos', 'mv', 'rk1', 'rk2', 'verr', 'rkc', 'btc', 'pv_n', 'pv_cmd', 'ps_cmd', 'pr_cmd',
              'an1_proto', 'an1_cmd', 'an2_proto', 'an2_cmd', 'rs_rack', 'rs_cmd', 'cn_rack', 'cn_cmd']
     os.makedirs(OUT + '/HMI/Macro', exist_ok=True)
     for uid, name, dev in [(MACRO, 'pr_main', False), (MACRO_DEV, 'pr_dev', True)]:

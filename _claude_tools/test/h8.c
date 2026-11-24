@@ -159,6 +159,15 @@ int main(){
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
  /* Per-step tolerance travels with the step, including through Modbus. */
  memset(MEM, 0, sizeof MEM);
+ MEM[20][4]=65535; cmd(135);
+ MEM[0][4993]=15; MEM[0][4964]=1; cmd(145);
+ assert(MEM[41][20]==14 && MEM[41][21]==65535 && MEM[41][22]==65535);
+ cmd(140); assert(MEM[41][1]==0);
+ MEM[41][22]=OK(127); MEM[20][4]=0; cmd(145); assert(MEM[41][22]==OK(127));
+ cmd(140); assert(MEM[41][0]==14 && MEM[41][1]==65535);
+ MEM[41][1]=OK(127); MEM[0][4993]=16; cmd(139); assert(MEM[41][11]==0);
+ MEM[0][4993]=1; MEM[41][10]=8; cmd(139); assert(MEM[41][10]==0 && MEM[41][11]==65535);
+ memset(MEM, 0, sizeof MEM);
  cmd(1); cmd(5); cmd(20);
  MEM[0][20]=2; MEM[0][23]=673; MEM[0][22]=65535; MEM[0][28]=65535;
  cmd(42); cmd(27);

@@ -202,9 +202,9 @@
 #define C_SJ_LAST   133
 #define C_BT_OPEN   135   /* bath tile of B_4: read bath IDs 4x40200.., item of each bath list (pr_dev) */
 #define C_BT_BACK   136   /* back from "Bath N": write the IDs of the baths whose item changed (pr_dev) */
-#define C_BT_FILL   145   /* "Bath N": fill (no controller command in the map yet: message only, pr_main) */
-#define C_BT_WASH   140   /* "Bath N": wash (no controller command in the map yet: message only, pr_main) */
-#define C_BT_DRAIN  139   /* "Bath N": drain (no controller command in the map yet: message only, pr_main) */
+#define C_BT_FILL   145   /* "Bath N": fill (pr_dev) */
+#define C_BT_WASH   140   /* "Bath N": wash (pr_dev) */
+#define C_BT_DRAIN  139   /* "Bath N": drain (pr_dev) */
 #define C_LG_DATE   138   /* journal: show the entries of the date U_LGFD.U_LGFM (0 = any day / month) */
 #define C_LG_TICK   134   /* timer of the login page B_84 (pr_main, LW3000 = 0): open the main menu once the login is done */
 #ifndef USB_DIR1          /* mount points of the USB stick (panel runtime h500s / a8) */
@@ -288,6 +288,7 @@
 #define U_BIDX   4950     /* 17 */
 #define U_BIDX0  4967     /* 17 */
 #define U_BLCNT  4984
+#define U_BTN    4993     /* bath number 1..15 passed by the action button */
 #define U_BLMAP  4985     /* 8 */
 #define U_LGREQ  4946     /* LW7946: "Login" writes 1; the timer ticks count up while SRW434 is still empty, 0 = done */
 #define U_WSW    4945     /* LW7945: PLC control "switch base window" (window number), cleared by the panel on a page change */
@@ -404,6 +405,7 @@ static u16 g_rn[REAG_MAX * 16];
 /* items of the reagent drop-down lists of the windows "Bath N" (RW1300 + i*16): 0 "none", 1..7 "N . name" */
 #define BLN 8                 /* (not RLN/RLW: RLW is the line width of the reagent page) */
 #define BLW 16
+static u16 g_bt_sources[REAG_MAX];
 static u16 g_rl[BLN * BLW], g_rl_old[BLN * BLW];
 static u16 g_rk[NAMEW];
 static int g_rk_dirty;
@@ -571,10 +573,12 @@ static void rl_build(void)            /* item 0 "none", then only the named posi
     for (k = 0; k < BLW; k++) g_rl[k] = k < g_pos ? g_line[k] : 0;
     ui_set(U_BLMAP, 0);
     for (i = 0; i < REAG_MAX; i++) {
-        if (!pos_named(i)) continue;
-        ln_clear(); ln_n(i + 1, 1); ln_s(S_RL_SEP); ln_name(g_rn + i * NAMEW, BLW - 4);   /* plain characters only: the list font has no "middle dot" / dash */
+        int id = g_bt_sources[i];
+        if (!id) continue;
+        ln_clear(); ln_n(id, 1);
+        if (pos_named(i)) { ln_s(S_RL_SEP); ln_name(g_rn + i * NAMEW, BLW - 4); }
         for (k = 0; k < BLW; k++) g_rl[n * BLW + k] = k < g_pos ? g_line[k] : 0;
-        ui_set(U_BLMAP + n, i + 1);
+        ui_set(U_BLMAP + n, id);
         n++;
     }
     for (k = n; k < BLN; k++) ui_set(U_BLMAP + k, 0);
@@ -2229,7 +2233,7 @@ static int is_devcmd(int c)
            c == C_RG_OPEN || c == C_RG_SET || c == C_RG_YES ||
            c == C_PS_OPEN || c == C_PS_SAVE || c == C_PS_YES ||
            (c >= C_OB_OPEN && c <= C_OB_LAST && c != C_OB_ASK) || c == C_OB_ZP || c == C_OB_ZM || (c >= C_AG_OPEN && c <= C_AG_LAST) ||
-           (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_OPEN || c == C_BT_BACK || c == C_AL_OK;
+           (c >= C_RK_OPEN && c <= C_RK_LAST) || c == C_BT_DRAIN || c == C_BT_WASH || c == C_BT_FILL || c == C_BT_OPEN || c == C_BT_BACK || c == C_AL_OK;
 }
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 
@@ -2348,12 +2352,9 @@ static int pr_logic(void)
         return 0;
     }
     if ((cmd >= C_LG_OPEN && cmd <= C_LG_LAST) || cmd == C_LG_TICK || cmd == C_LG_DATE) { lg_logic(cmd); return 0; }
-    if (cmd == C_BT_DRAIN) { ln_clear(); ln_s(S_BT_NODRAIN); ln_out(U_BTMSG, MSGW); return 0; }
-    if (cmd == C_BT_WASH) { ln_clear(); ln_s(S_BT_NOWASH); ln_out(U_BTMSG, MSGW); return 0; }
-    if (cmd == C_BT_FILL) { ln_clear(); ln_s(S_BT_NOFILL); ln_out(U_BTMSG, MSGW); return 0; }
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) {
         if (cmd == C_BT_OPEN) { ln_clear(); ln_out(U_BTMSG, MSGW); }
-        rl_build();
+        if (cmd == C_BT_OPEN) rl_build();
         for (n = 0; n < NBATH; n++) {
             if (cmd == C_BT_OPEN) { i = bt_item(g_bath[n]); ui_set(U_BIDX + n, i); ui_set(U_BIDX0 + n, i); continue; }
             i = ui_get(U_BIDX + n);
@@ -2597,6 +2598,8 @@ int MacroMain()
     }
     if ((cmd >= C_OB_XM && cmd <= C_OB_TEACH) || cmd == C_OB_ZP || cmd == C_OB_ZM) GetMem(g_mpos, @pos@, 0, 6);
     if (cmd >= C_AG_OPEN && cmd <= C_AG_LAST) { g_ui[U_AGMV] = (u16)GetWord(@mv@, 3); g_uid[U_AGMV] = 1; }
+    if (cmd == C_BT_OPEN || cmd == C_BT_FILL) wclr(g_bt_sources, REAG_MAX);
+    if (cmd == C_BT_OPEN) GetMem(g_bt_sources, @reag@, 0, REAG_MAX * 2);
     if (cmd == C_BT_OPEN || cmd == C_BT_BACK) GetMem(g_bath, @bath@, 0, NBATH * 2);   /* reagent IDs of the baths */
     if (cmd >= C_RK_OPEN && cmd <= C_RK_LAST) {   /* page Racks: racks, validation error, load / unload commands */
         GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);
@@ -2637,10 +2640,35 @@ int MacroMain()
     if (g_usr_clear) { for (n = 0; n < 8; n++) g_usr[n] = 0; SetMem(g_usr, @usr@, 0, 16); }
     if (g_sadd) { SetWord(@sinf@, 0, 0); SetBit(@sadd@, 0, 1); }   /* role change, 2nd step: the system adds the user */
     if (g_ur_dirty) SetMem(g_ur, @ur@, 0, (2 + URMAX * URE) * 2);
-    rl_build();                           /* reagent lists of the bath windows follow the names */
-    for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;
-    if (n < BLN * BLW) SetMem(g_rl, @rl@, 0, BLN * BLW * 2);
+    if (cmd == C_BT_OPEN) {
+        for (n = 0; n < BLN * BLW && g_rl[n] == g_rl_old[n]; n++) ;
+        if (n < BLN * BLW) SetMem(g_rl, @rl@, 0, BLN * BLW * 2);
+    }
 /*DEV{*/
+    if (cmd == C_BT_WASH || cmd == C_BT_DRAIN || cmd == C_BT_FILL) {
+        int bath = ui_get(U_BTN) - 1;
+        int base = cmd == C_BT_WASH ? 0 : cmd == C_BT_DRAIN ? 10 : 20;
+        int fill = cmd == C_BT_FILL;
+        int start = base + (fill ? 2 : 1);
+        const u16 *msg = S_BT_INVALID;
+        if (bath >= 0 && bath < 15) {
+            int item = ui_get(U_BIDX + bath);
+            u16 id = item > 0 && item < BLN && item < ui_get(U_BLCNT) ? ui_get(U_BLMAP + item) : 0;
+            if (fill) GetMem(g_bt_sources, @reag@, 0, REAG_MAX * 2);
+            for (i = 0; fill && i < REAG_MAX && g_bt_sources[i] != id; i++) ;
+            if (fill && (!id || i == REAG_MAX)) msg = S_BT_SOURCE;
+            else if (cs_busy(GetWord(@btc@, 1)) || cs_busy(GetWord(@btc@, 11)) || cs_busy(GetWord(@btc@, 22))) msg = S_A_M_CBUSY;
+            else {
+                SetWord(@btc@, base, (u16)bath);
+                if (fill) SetWord(@btc@, base + 1, id);
+                if (GetWord(@btc@, base) == bath && (!fill || GetWord(@btc@, base + 1) == id)) {
+                    SetWord(@btc@, start, CMDV_START);
+                    msg = S_BT_SENT;
+                } else msg = S_BT_ARGS;
+            }
+        }
+        ln_clear(); ln_s(msg); ln_out(U_BTMSG, MSGW);
+    }
     sj_cmd_errors();
     for (n = 0; n < NBATH; n++) if (g_bt_write & (1L << n)) SetWord(@bath@, n, g_bath[n]);   /* bath lists: changed IDs */
     if (g_ps_write) {
