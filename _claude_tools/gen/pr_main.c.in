@@ -6,7 +6,7 @@
    this macro.
    Storage (panel, retentive):  RW2000 + slot*100, slot 0..39
      +0  step_count        +1 flags (1=used, 2=base, 4=param edit)
-     +4..+83 steps: TYPE, PARAM, TIME, 0   (same as Modbus)
+     +4..+83 steps: TYPE, PARAM, TIME, dT   (same as Modbus)
      +84..+99 name, UTF-16, 16 chars
    Device: 4x50000 + slot*100 (header + 20 steps = 84 words)
    ============================================================ */
@@ -37,6 +37,7 @@
 #define U_EREAG  24
 #define U_OPSEL  25
 #define U_RSEL   26
+#define U_EDT    28   /* unsigned step time tolerance, seconds */
 #define U_NEWST  27
 #define U_LROWS  100  /* 6 x 40 */
 #define U_LMSG   340
@@ -90,7 +91,7 @@
 
 #define REAG_MAX 7
 #define TEMPC_MIN 20
-#define TEMPC_MAX 90
+#define TEMPC_MAX 80
 #define TEMPC_DEF 50
 #define TIME_DEF 60
 
@@ -244,7 +245,7 @@
 #define CS_OK   3
 #define CS_ERR  4
 #define E_INTERRUPTED 3
-#define E_MAX 28
+#define E_MAX 31
 
 #define U_ANR    1200
 #define U_ANSEL  1201     /* 2: chosen slot + 1 for rack 1, 2 (0 = none) */
@@ -414,7 +415,7 @@ static int g_cw[NREG];        /* values to write, -1 = nothing */
 static int g_dev_one;         /* >= 0: write only this protocol block */
 static u16 g_reag[REAG_MAX];
 static u16 g_devslot[DEVW];
-static int g_devslot_ok;
+
 static u16 g_bath[NBATH];     /* reagent ID in bath 1..17 (4x40200..), read on C_AN_OPEN */
 static int g_rg_write;        /* 1 = write g_reag to 4x40300.. (only by "Set" / "Yes") */
 /* registers of the service pages: offset from 4x40000 (Modbus map), in the order of the window rows */
@@ -534,7 +535,7 @@ static void cmd_send(int preg, int pval, int creg)
 static const u16 *const ERRTXT[E_MAX + 1] = {
     S_NONE, S_X1, S_X2, S_X3, S_X4, S_X5, S_X6, S_X7, S_X8, S_X9, S_X10,
     S_X11, S_X12, S_X13, S_X14, S_X15, S_X16, S_X17, S_X18, S_X19, S_X20,
-    S_X21, S_X22, S_X23, S_X24, S_X25, S_X26, S_X27, S_X28 };
+    S_X21, S_X22, S_X23, S_X24, S_X25, S_X26, S_X27, S_X28, S_X29, S_NONE, S_X31 };
 static void ln_cerr(int e)            /* "E7 <text>" */
 {
     ln_s(S_X); ln_n(e, 1); ln_c(' ');
@@ -760,9 +761,22 @@ static void ed_clear(void)
     ui_set(U_DIRTY, 0);
 }
 
+/* Library writes require both racks and all protocol commands to be idle. */
+static int library_busy(void)
+{
+    int k;
+    if (ui_get(U_RSOK)) {
+        for (k = 0; k < 2; k++) {
+            int state = ui_get(U_RSC + k * RSW);
+            if (state >= RS_RUN && state <= RS_RETURN) return 1;
+        }
+    }
+    return cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2]) || cs_busy(g_cv[R_VC]) ||
+           cs_busy(g_cv[R_SV]) || cs_busy(g_cv[R_RS]) || cs_busy(g_cv[R_RC]) || cs_busy(g_cv[R_CC]);
+}
 static int dev_busy(void)
 {
-    if (cs_busy(g_cv[R_VC]) || cs_busy(g_cv[R_SV]) || cs_busy(g_cv[R_RS])) { dmsg(S_D_BUSY); return 1; }
+    if (library_busy()) { dmsg(S_D_BUSY); return 1; }
     return 0;
 }
 static void fill_dev(int n)
@@ -1019,13 +1033,10 @@ static void swap_steps(int a, int b)
 
 static void del_step(int cur)
 {
-    int i, cnt = g_buf[S_CNT];
+    int i, word, cnt = g_buf[S_CNT];
     if (cnt == 0) return;
     for (i = cur; i < cnt - 1; i++) {
-        g_buf[S_STEP + i * 4] = g_buf[S_STEP + (i + 1) * 4];
-        g_buf[S_STEP + i * 4 + 1] = g_buf[S_STEP + (i + 1) * 4 + 1];
-        g_buf[S_STEP + i * 4 + 2] = g_buf[S_STEP + (i + 1) * 4 + 2];
-        g_buf[S_STEP + i * 4 + 3] = 0;
+        for (word = 0; word < 4; word++) g_buf[S_STEP + i * 4 + word] = g_buf[S_STEP + (i + 1) * 4 + word];
     }
     for (i = 0; i < 4; i++) g_buf[S_STEP + (cnt - 1) * 4 + i] = 0;
     g_buf[S_CNT] = (u16)(cnt - 1);
@@ -1033,16 +1044,13 @@ static void del_step(int cur)
 
 static int add_step(int at)   /* inserts a default step at index 'at', returns index or -1 */
 {
-    int i, cnt = g_buf[S_CNT], p = reag_first();
+    int i, word, cnt = g_buf[S_CNT], p = reag_first();
     if (cnt >= MAXST) return -1;
     if (at > cnt) at = cnt;
     if (at > 0 && g_buf[S_STEP + (at - 1) * 4] == T_REAG && g_buf[S_STEP + (at - 1) * 4 + 1])
         p = g_buf[S_STEP + (at - 1) * 4 + 1];   /* same reagent as the previous step */
     for (i = cnt; i > at; i--) {
-        g_buf[S_STEP + i * 4] = g_buf[S_STEP + (i - 1) * 4];
-        g_buf[S_STEP + i * 4 + 1] = g_buf[S_STEP + (i - 1) * 4 + 1];
-        g_buf[S_STEP + i * 4 + 2] = g_buf[S_STEP + (i - 1) * 4 + 2];
-        g_buf[S_STEP + i * 4 + 3] = 0;
+        for (word = 0; word < 4; word++) g_buf[S_STEP + i * 4 + word] = g_buf[S_STEP + (i - 1) * 4 + word];
     }
     g_buf[S_STEP + at * 4] = T_REAG;
     g_buf[S_STEP + at * 4 + 1] = (u16)p;
@@ -1071,22 +1079,23 @@ static void st_load(void)   /* current step -> edit fields */
 {
     int cur = ui_get(U_CUR), t, p;
     if (g_buf[S_CNT] == 0) {
-        ui_set(U_ETYPE, T_REAG); ui_set(U_EREAG, reag_first()); ui_set(U_ETIME, TIME_DEF); ui_set(U_ETEMPC, TEMPC_DEF);
+        ui_set(U_ETYPE, T_REAG); ui_set(U_EREAG, reag_first()); ui_set(U_ETIME, TIME_DEF); ui_set(U_EDT, 0); ui_set(U_ETEMPC, TEMPC_DEF * 10);
         return;
     }
     t = g_buf[S_STEP + cur * 4]; p = g_buf[S_STEP + cur * 4 + 1];
     ui_set(U_ETYPE, t);
     ui_set(U_ETIME, g_buf[S_STEP + cur * 4 + 2]);
+    ui_set(U_EDT, g_buf[S_STEP + cur * 4 + 3]);
     if (t == T_REAG) ui_set(U_EREAG, p);
     else if (ui_get(U_EREAG) == 0) ui_set(U_EREAG, reag_first());
-    if (t == T_DRY) ui_set(U_ETEMPC, p / 10);
-    else if (ui_get(U_ETEMPC) < TEMPC_MIN || ui_get(U_ETEMPC) > TEMPC_MAX) ui_set(U_ETEMPC, TEMPC_DEF);
+    if (t == T_DRY) ui_set(U_ETEMPC, p);
+    else if (ui_get(U_ETEMPC) < TEMPC_MIN * 10 || ui_get(U_ETEMPC) > TEMPC_MAX * 10) ui_set(U_ETEMPC, TEMPC_DEF * 10);
 }
 
 /* edit fields -> current step */
 static void st_commit(void)
 {
-    int mode = ui_get(U_EDMODE), cur = ui_get(U_CUR), t, p, tm, tc;
+    int mode = ui_get(U_EDMODE), cur = ui_get(U_CUR), t, p, tm;
     if (mode == M_NONE || mode == M_VIEW || g_buf[S_CNT] == 0) return;
     t = ui_get(U_ETYPE);
     if (mode == M_PARAM) t = g_buf[S_STEP + cur * 4];
@@ -1094,18 +1103,16 @@ static void st_commit(void)
     tm = ui_get(U_ETIME); if (tm < 1) tm = 1;
     if (t == T_REAG) { p = ui_get(U_EREAG); if (p < 1) p = reag_first(); }
     else if (t == T_DRY) {
-        tc = ui_get(U_ETEMPC);
-        if (tc < TEMPC_MIN) tc = TEMPC_MIN;
-        if (tc > TEMPC_MAX) tc = TEMPC_MAX;
-        ui_set(U_ETEMPC, tc);
-        p = tc * 10;
-        if (g_buf[S_STEP + cur * 4] == T_DRY && g_buf[S_STEP + cur * 4 + 1] / 10 == tc) p = g_buf[S_STEP + cur * 4 + 1];
+        p = ui_get(U_ETEMPC);
+        if (p < TEMPC_MIN * 10) p = TEMPC_MIN * 10;
+        if (p > TEMPC_MAX * 10) p = TEMPC_MAX * 10;
     }
     else p = 0;
-    if (g_buf[S_STEP + cur * 4] != t || g_buf[S_STEP + cur * 4 + 1] != p || g_buf[S_STEP + cur * 4 + 2] != tm) {
+    if (g_buf[S_STEP + cur * 4] != t || g_buf[S_STEP + cur * 4 + 1] != p || g_buf[S_STEP + cur * 4 + 2] != tm || g_buf[S_STEP + cur * 4 + 3] != ui_get(U_EDT)) {
         g_buf[S_STEP + cur * 4] = (u16)t;
         g_buf[S_STEP + cur * 4 + 1] = (u16)p;
         g_buf[S_STEP + cur * 4 + 2] = (u16)tm;
+        g_buf[S_STEP + cur * 4 + 3] = ui_get(U_EDT);
         ui_set(U_DIRTY, 1);
     }
 }
@@ -1153,7 +1160,7 @@ static void st_refresh(const u16 *msg)
     }
     /* dry temperature */
     ln_clear();
-    ln_n(ui_get(U_ETEMPC), 1); ln_s(S_DEGC);
+    ln_temp(ui_get(U_ETEMPC));
     ln_out(U_STEMP, 12);
 }
 
@@ -1186,7 +1193,7 @@ static int rs_ok(void) { return ui_get(U_RSOK) != 0; }
 static int rs(int r, int k) { return ui_get(U_RSC + r * RSW + k); }
 static int rs_work(int st) { return st >= RS_RUN && st <= RS_RETURN; }
 /* protocol in work: sent, running, waiting, paused, returning (state register; without it - the START register) */
-static int an_busy(int r) { return rs_ok() ? (rs_work(rs(r, 0)) || cs_state(an_v(r)) == CS_SENT) : cs_busy(an_v(r)); }
+static int an_busy(int r) { return cs_busy(an_v(r)) || (rs_ok() && rs_work(rs(r, 0))); }
 static int an_paused(int r) { return rs_ok() ? rs(r, 0) == RS_PAUSE : cs_paused(an_v(r)); }
 static const u16 *const RSTXT[8] = { S_A_IDLE, S_A_RUN, S_A_WAIT, S_A_PAUSE, S_A_RETURNING, S_A_DONE, S_A_CANCELLED, S_A_ERROR };
 static const u16 *const PHTXT[6] = { S_A_PH0, S_A_PH1, S_A_PH2, S_A_PH3, S_A_PH4, S_A_PH5 };
@@ -1194,41 +1201,20 @@ static void ln_mmss(unsigned int t) { ln_n(t / 60, 1); ln_c(':'); ln_n(t % 60, 2
 static void ln_place(int p)           /* 1/2 home, 101..117 baths, 200 washer, 201 dryer, 300 manipulator */
 {
     if (p == 1 || p == 2) ln_s(S_A_PL_HOME);
-    else if (p >= 101 && p <= 117) { ln_s(S_O_BATH); ln_n(p - 100, 1); }
+    else if (p >= 101 && p <= 115) { ln_s(S_O_BATH); ln_n(p - 100, 1); }
     else if (p == 200) ln_s(S_O_WASH);
     else if (p == 201) ln_s(S_O_DRY);
     else if (p == 300) ln_s(S_A_PL_MANIP);
     else ln_c('-');
 }
 
-/* progress of the protocol in %: done steps + done part of the soak of the current step
-   (time left 3x30305 of the step time), -1 = unknown */
-static int an_pct(int r, int sel)
-{
-    int cnt, step, tm, left;
-    long d;
-    if (sel >= NSLOT) return -1;
-    cnt = g_st[sel * SLOTW + S_CNT];
-    step = rs(r, 2);
-    if (cnt <= 0 || step < 1 || step > cnt) return -1;
-    tm = g_st[sel * SLOTW + S_STEP + (step - 1) * 4 + 2];
-    left = rs(r, 5);
-    d = (long)(step - 1) * 100L * 1000L / cnt;
-    if (tm > 0 && left > 0 && left <= tm) d += (long)(tm - left) * 100L * 1000L / ((long)tm * cnt);
-    d /= 1000;
-    return d > 99 ? 99 : (int)d;
-}
-
 /* big percent at the top right of the rack panel: "  0%" .. "100%" (4 characters, right aligned) */
-static void an_pctbox(int r, int sel, int t, u16 v)
+static void an_pctbox(int r, int t, u16 v)
 {
     int pc = 0, i;
     u16 b[4];
-    if (rs_ok()) {
-        if (rs(r, 0) == RS_DONE) pc = 100;
-        else if (rs_work(rs(r, 0))) { pc = an_pct(r, sel); if (pc < 0) pc = 0; }
-    } else if (t == CS_OK) pc = 100;
-    else if (t == CS_RUN && cs_prog(v) <= 100) pc = cs_prog(v);
+    if (t == CS_OK || (rs_ok() && rs(r, 0) == RS_DONE && t == CS_NONE)) pc = 100;
+    else if ((t == CS_RUN || t == CS_ERR) && cs_prog(v) <= 100) pc = cs_prog(v);
     b[3] = '%';
     b[2] = (u16)('0' + pc % 10);
     b[1] = pc >= 10 ? (u16)('0' + pc / 10 % 10) : ' ';
@@ -1276,7 +1262,7 @@ static void an_panel(int r)
         ln_s(S_STEPSN); ln_n(g_st[sel * SLOTW + S_CNT], 1); ln_s(S_A_ABOUT); ln_dur(proto_time(g_st + sel * SLOTW));
     }
     an_line(r, 2);
-    an_pctbox(r, sel, t, v);
+    an_pctbox(r, t, v);
 }
 
 static void an_status_msg(int r)       /* line 3 on refresh: error / resume / cancel state */
@@ -1342,12 +1328,24 @@ static int an_confirm(int cmd, int r)
 
 static int rg_diff(int p);
 
+static int protocol_diff(int slot)
+{
+    int k;
+    for (k = 0; k < DEVW; k++) {
+        u16 expected = k == 0 ? g_st[slot * SLOTW + S_CNT] :
+            (k < 4 ? 0 : g_st[slot * SLOTW + S_STEP + k - 4]);
+        if (expected != g_devslot[k]) return 1;
+    }
+    return 0;
+}
+
 static void an_start(int r)
 {
-    int sel = an_sel(r), k, t, p, miss = 0, nmiss = 0, mids[3], j, dup, upd = 0, o = 1 - r;
+    int sel = an_sel(r), k, t, p, miss = 0, nmiss = 0, mids[3], j, dup, upd = 0;
     u16 *sl;
     if (sel >= NSLOT || !(g_st[sel * SLOTW + S_FLG] & F_USED)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_CHOOSE); return; }
     if (an_busy(r)) { ui_set(U_APEND, 0); an_rmsg(r, S_A_M_BUSY); return; }
+    if (cs_busy(g_cv[R_VC]) || cs_busy(g_cv[R_SV]) || cs_busy(g_cv[R_RS])) { an_rmsg(r, S_D_BUSY); return; }
     sl = g_st + sel * SLOTW;
     if (!validate(sl, sel)) {
         ui_set(U_APEND, 0); ln_clear();
@@ -1375,30 +1373,25 @@ static void an_start(int r)
         if (t == T_REAG && reag_pos(p) >= 0 && rg_diff(reag_pos(p))) { ln_s(S_A_NOSET); miss = 1; }
     }
     /* the controller has another version of the protocol -> it is written before the start (this block only) */
-    if (g_devslot_ok) {
-        for (k = 0; k < 4 + MAXST * 4; k++) {
-            u16 want = (k == 0) ? sl[S_CNT] : (k < 4 ? 0 : sl[S_STEP + k - 4]);
-            if (g_devslot[k] != want) { upd = 1; break; }
-        }
+    upd = protocol_diff(sel);
+    if (!upd && g_cv[R_VN] == sel + 1 && cs_state(g_cv[R_VC]) == CS_ERR) {
+        ln_clear(); ln_cerr(cs_err(g_cv[R_VC])); an_line(r, 3); return;
     }
-    if (upd && an_busy(o) && (rs_ok() ? rs(o, 1) == sel + 1 : an_sel(o) == sel)) {
-        /* the other rack runs this protocol: its block must not change now */
-        ui_set(U_APEND, 0);
-        ln_clear(); ln_s(S_P); ln_n(sel + 1, 2); ln_s(S_A_M_OTHER); ln_n(o + 1, 1); an_line(r, 3);
-        return;
-    }
+    if (upd && library_busy()) { an_rmsg(r, S_D_BUSY); return; }
     if (miss && !an_confirm(C_AN_START, r)) {
         ln_s(S_A_AGAIN); an_line(r, 3); return;
     }
     ui_set(U_APEND, 0);
     if (upd) {                         /* written in MacroMain before the START registers */
         fill_dev(sel); g_dev_one = sel;
-        ln_clear(); ln_s(S_L_TODEV1); ln_n(sel + 1, 2); log_line(); slog_line(SJ_CHANGE);
+        cmd_send(R_VN, sel + 1, R_VC);
+        an_rmsg(r, S_A_CHECKSTART);
+        return;
     }
     if (r) cmd_send(R_P2, sel + 1, R_S2); else cmd_send(R_P1, sel + 1, R_S1);
     ln_clear(); ln_s(S_L_RACK); ln_n(r + 1, 1); ln_s(S_L_START); ln_n(sel + 1, 2); ln_c(' ');
     ln_name(sl + S_NAME, NAMEW); log_line();
-    an_rmsg(r, upd ? S_A_M_STARTW : S_A_M_STARTED);
+    an_rmsg(r, S_A_M_STARTED);
 }
 
 static int an_running(int r) { return an_busy(r); }
@@ -1471,19 +1464,24 @@ static void an_logic(int cmd)
     case C_AL_OK:                      /* pr_dev: the chosen protocol is written into the controller at once */
         if (an_busy(r)) an_rmsg(r, S_A_M_BUSY);
         else if (ui_get(U_ALCUR) < NSLOT) {
-            int o = 1 - r;
+
             n = ui_get(U_ALCUR);
-            an_setsel(r, n);
+
             if (!validate(g_st + n * SLOTW, n)) {
                 ln_clear();
                 if (g_err_step >= 0) { ln_s(S_A_BADSTEP); ln_n(g_err_step + 1, 1); } else ln_s(S_A_BADPROTO);
                 an_line(r, 3);
-            } else if (an_busy(o) && (rs_ok() ? rs(o, 1) == n + 1 : an_sel(o) == n)) {
-                an_rmsg(r, S_A_M_READY);   /* the other rack runs it: its block is already in the controller */
+            } else if (!protocol_diff(n) && !(g_cv[R_VN] == n + 1 && cs_state(g_cv[R_VC]) == CS_ERR)) {
+                an_setsel(r, n);
+                an_rmsg(r, S_A_M_READY);
+            } else if (library_busy()) {
+                an_rmsg(r, S_D_BUSY);
             } else {
-                fill_dev(n); g_dev_one = n;    /* written in MacroMain (pr_dev) */
+                an_setsel(r, n);
+                fill_dev(n); g_dev_one = n;
+                cmd_send(R_VN, n + 1, R_VC);
                 ln_clear(); ln_s(S_L_TODEV1); ln_n(n + 1, 2); log_line(); slog_line(SJ_CHANGE);
-                an_rmsg(r, S_A_M_LOADED);
+                an_rmsg(r, S_D_VSENT);
             }
         }
         break;
@@ -2137,13 +2135,13 @@ static void ag_logic(int cmd)
         ag_msg(S_G_SENT);
         break;
     case C_AG_SAVE:
-        if (ag_busy()) break;
+        if (library_busy()) { ag_msg(S_D_BUSY); break; }
         cmd_send(-1, 0, R_SV);
         log_s(S_L_FSAVE); slog_line(SJ_CHANGE);
         ag_msg(S_G_SENT);
         break;
     case C_AG_REST:
-        if (ag_busy()) { ui_set(U_PEND, 0); break; }
+        if (library_busy()) { ui_set(U_PEND, 0); ag_msg(S_D_BUSY); break; }
         if (cs_busy(g_cv[R_S1]) || cs_busy(g_cv[R_S2])) { ui_set(U_PEND, 0); ag_msg(S_D_RUNNING); break; }
         if (!confirm(C_AG_REST, 0)) { ag_msg(S_D_CONF_REST); break; }
         cmd_send(-1, 0, R_RS);
@@ -2468,9 +2466,9 @@ static int pr_logic(void)
     case C_TEMP_DEC:
     case C_TEMP_INC:
         if (!ed_can(1, U_SHDR)) { st_load(); st_refresh(ui_get(U_EDMODE) == M_VIEW ? S_M_VIEWONLY : S_M_PARAMONLY); break; }
-        n = ui_get(U_ETEMPC) + (cmd == C_TEMP_INC ? TEMPC_STEP : -TEMPC_STEP);
-        if (n < TEMPC_MIN) n = TEMPC_MIN;
-        if (n > TEMPC_MAX) n = TEMPC_MAX;
+        n = ui_get(U_ETEMPC) + (cmd == C_TEMP_INC ? TEMPC_STEP : -TEMPC_STEP) * 10;
+        if (n < TEMPC_MIN * 10) n = TEMPC_MIN * 10;
+        if (n > TEMPC_MAX * 10) n = TEMPC_MAX * 10;
         ui_set(U_ETEMPC, n);
         ui_set(U_ETYPE, T_DRY);       /* changing the temperature selects drying */
         st_refresh(0);
@@ -2545,7 +2543,7 @@ int MacroMain()
     if (cmd == C_FROMDEV && g_ui[U_PEND] == C_FROMDEV && g_ui[U_PENDS] == 0) {
         for (n = 0; n < NSLOT; n++) GetMem(g_dev + n * DEVW, @dev@, n * SLOTW, DEVW * 2);
     }
-    if ((cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) || (cmd >= C_AG_OPEN && cmd <= C_AG_LAST)) {
+    if (cmd == C_AL_OK || cmd == C_AN_START || (cmd >= C_TODEV && cmd <= C_DEV_LAST && cmd != C_FROMDEV) || (cmd >= C_AG_OPEN && cmd <= C_AG_LAST)) {
         g_cv[R_VN] = GetWord(@pv_n@, 0);  g_cv[R_VC] = GetWord(@pv_cmd@, 0);
         g_cv[R_SV] = GetWord(@ps_cmd@, 0); g_cv[R_RS] = GetWord(@pr_cmd@, 0);
         if (cmd == C_DEV_OPEN) {          /* validation error: protocol, step, field (3x30340..30342) */
@@ -2553,26 +2551,27 @@ int MacroMain()
             for (n = 0; n < 3; n++) g_uid[U_VERR + n] = 1;
         }
     }
-    if (cmd == C_RESTORE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
+    if (cmd == C_AL_OK || (cmd >= C_TODEV && cmd <= C_DEV_LAST) || cmd == C_AG_SAVE || cmd == C_AG_REST || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
+        g_cv[R_RC] = GetWord(@rs_cmd@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
         g_cv[R_S1] = GetWord(@an1_cmd@, 0); g_cv[R_S2] = GetWord(@an2_cmd@, 0);
         GetMem(g_ui + U_RSC, @rk1@, 0, RSW * 2);          /* rack state registers */
         GetMem(g_ui + U_RSC + RSW, @rk2@, 0, RSW * 2);
         g_ui[U_RSOK] = 1;
         for (n = 0; n <= 2 * RSW; n++) g_uid[U_RSC + n] = 1;
     }
-    if (cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
+    if (cmd == C_AL_OK || cmd == C_AN_OPEN || cmd == C_AN_START || cmd == C_AN_RESUME || cmd == C_AN_ABORT || cmd == C_AN_TICK) {
         g_cv[R_P1] = GetWord(@an1_proto@, 0); g_cv[R_P2] = GetWord(@an2_proto@, 0);
-        g_cv[R_RR] = GetWord(@rs_rack@, 0); g_cv[R_RC] = GetWord(@rs_cmd@, 0);
-        g_cv[R_CR] = GetWord(@cn_rack@, 0); g_cv[R_CC] = GetWord(@cn_cmd@, 0);
+        g_cv[R_RR] = GetWord(@rs_rack@, 0);
+        g_cv[R_CR] = GetWord(@cn_rack@, 0);
         g_ui[U_AREAD] = 1;
         if (cmd == C_AN_OPEN) {
             GetMem(g_bath, @bath@, 0, NBATH * 2);   /* (also read for C_BT_OPEN / C_BT_BACK below) */
             for (i = 0, n = 0; n < NBATH; n++) if (g_bath[n]) i++;
             ui_set(U_NBATH, i);
         }
-        if (cmd == C_AN_START) {
-            n = g_ui[U_ANSEL + (g_ui[U_ANR] ? 1 : 0)];
-            if (n >= 1 && n <= NSLOT) { GetMem(g_devslot, @dev@, (n - 1) * SLOTW, DEVW * 2); g_devslot_ok = 1; }
+        if (cmd == C_AN_START || cmd == C_AL_OK) {
+            n = cmd == C_AL_OK ? g_ui[U_ALCUR] + 1 : g_ui[U_ANSEL + (g_ui[U_ANR] ? 1 : 0)];
+            if (n >= 1 && n <= NSLOT) { GetMem(g_devslot, @dev@, (n - 1) * SLOTW, DEVW * 2);  }
         }
     }
     if (cmd == C_RG_OPEN || cmd == C_AN_OPEN || cmd == C_AN_START) {

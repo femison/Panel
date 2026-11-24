@@ -23,6 +23,8 @@ for h in ['h7', 'h8', 'h9', 'h10']:
     if r.returncode: sys.exit('compile failed: ' + h)
     res = subprocess.run([out], cwd=T, capture_output=True)
     open(os.path.join(T, 'out_%s.txt' % h), 'wb').write(res.stdout)
+    if res.returncode:
+        sys.exit('%s failed (%d): %s' % (h, res.returncode, res.stderr.decode(errors='replace')))
     print('%s: ok, output in test/out_%s.txt' % (h, h))
 r = subprocess.run([sys.executable, os.path.join(os.path.dirname(T), 'gen', 'lint_text.py')], capture_output=True, text=True, encoding='utf-8')
 print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr)

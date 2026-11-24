@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <assert.h>
 #include <string.h>
 unsigned short MEM[48][8000];
 int GetWord(int a,int off){return MEM[a][off];}
@@ -156,4 +157,23 @@ int main(){
  cmd(123); printf("  journal clear by user2: "); pw(U(3650), 40); cmd(146); printf("  manipulator by user2: window %u, msg: ", MEM[0][4945]); pw(U(5450), 40); cmd(145); printf("  fill: "); pw(U(5350), 40); { extern int MacroMain_dev(void); MEM[27][0] = 1; MEM[0][3700] = 0; MEM[0][0] = 0; MacroMain_dev(); printf("=== analysis tick (pr_dev, no code): rack 1 state %u (expect 1), LW3000 %u\n", MEM[0][3700], MEM[0][0]); MEM[27][0] = 0; }
  cmd(139); printf("=== drain: "); pw(U(5350), 40); cmd(140); printf("=== wash: "); pw(U(5350), 40); cmd(135); printf("  after reopening: ["); pw(U(5350), 40);
  { int k; printf("=== bath reagent list (RW1300)\n"); for (k = 0; k < 8; k++) { printf("  %d: ", k); pw(&MEM[34][k*16], 16); } }
+ /* Per-step tolerance travels with the step, including through Modbus. */
+ memset(MEM, 0, sizeof MEM);
+ cmd(1); cmd(5); cmd(20);
+ MEM[0][20]=2; MEM[0][23]=673; MEM[0][22]=65535; MEM[0][28]=65535;
+ cmd(42); cmd(27);
+ assert(MEM[0][28]==0);
+ MEM[0][28]=17; cmd(42); cmd(29);
+ assert(MEM[0][407]==17 && MEM[0][411]==65535);
+ cmd(28); cmd(34);
+ assert(MEM[0][405]==673 && MEM[0][406]==65535 && MEM[0][407]==65535);
+ {
+   int slot=MEM[0][10];
+   MEM[0][2]=slot;
+   MEM[27][0]=3; cmd(13);
+   assert(MEM[1][slot*100]==0);
+   MEM[27][0]=0; cmd(13);
+   assert(MEM[1][slot*100+5]==673 && MEM[1][slot*100+7]==65535);
+   assert(R(0)==slot+1 && R(1)==65535);
+ }
  return 0;}
