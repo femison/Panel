@@ -389,7 +389,10 @@ static int g_err_step;
 static const u16 *g_err_txt;
 
 /* ---------- in-memory images (I/O is done only in MacroMain) ---------- */
-#define UIW 5500
+#define U_USBFILE 5500    /* 49 bytes, one per word; last word is USB mount index */
+#define C_USB_NEXT 148
+#define C_USB_OPEN 149
+#define UIW 5550
 #define UICH 50
 /* 50-word blocks of LW3000.. that hold state (read at start): 0 control, 8-9 edit buffer,
    15 editor message, 17 reagent map, 24 analysis state, 35-36 chooser map, 44 register cache,
@@ -2238,18 +2241,29 @@ static int is_devcmd(int c)
 static int cmd_allowed(int c) { return DEVMACRO ? is_devcmd(c) : !is_devcmd(c); }
 
 /* ============================================================ */
+/*@@USB_IMPORT@@*/
+
 static int pr_logic(void)
 {
     int cmd = ui_get(U_CMD);
     int sel, n, cur, cnt, i, t;
     ui_set(U_CMD, 0);
 
+#if !DEVMACRO
+    if (cmd == C_USB_NEXT || cmd == C_USB_OPEN) {
+        storage_init();
+        if (cmd == C_USB_NEXT) usb_next(); else usb_open();
+        list_refresh();
+        return 0;
+    }
+#endif
     if (cmd >= C_LIST_OPEN && cmd <= C_DEV_LAST) {
         storage_init();
         if (cmd != C_DELETE && cmd != C_BASE && cmd != C_FROMDEV && cmd != C_RESTORE) ui_set(U_PEND, 0);
         if (ui_get(U_SEL) >= NSLOT) ui_set(U_SEL, NOSEL);
         switch (cmd) {
         case C_LIST_OPEN:
+            ui_set(U_USBFILE, 0);
             ed_clear();
             lmsg(S_M_HELLO);
             break;
@@ -2529,6 +2543,8 @@ int MacroMain()
     if (g_sjh[0] != SJ_MAGIC) { for (n = 0; n < SJHW; n++) g_sjh[n] = 0; g_sjh[0] = SJ_MAGIC; g_sjh_dirty = 1; }
 
     cmd = g_ui[U_CMD];
+    if (cmd == C_USB_NEXT || cmd == C_USB_OPEN)
+        GetMem(g_ui + U_USBFILE, @ui@, U_USBFILE, UICH * 2);
     /* reagent ID is assigned automatically: ID = position number if the position has a name, else 0 */
     for (n = 0; n < REAG_MAX; n++) g_reag[n] = pos_named(n) ? (u16)(n + 1) : 0;
     for (i = 0, n = 0; n < REAG_MAX; n++) if (g_reag[n]) i++;

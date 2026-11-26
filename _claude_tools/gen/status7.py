@@ -116,13 +116,14 @@ _, mels, _ = elements(main)
 STATUS = [p for p in mels if STATUS_MARK in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380]   # bottom rows only (the header user name is gen:status too)
 assert STATUS, 'no gen:status elements in the main menu' 
 # emergency (lower), flood above it, and the emergency once more on top only in odd seconds: alone each strip is shown
-# all the time, both together take turns every second. The static text «Сушка» of the status rows is the text template.
-_label = [p for p in STATUS if '<LabelContent>Сушка</LabelContent>' in p][0]
+# all the time, both together take turns every second. Reuse a static footer label.
+_label = next(p for p in STATUS if p.startswith('<GraphicsBase i:type="StaticTextInfo"'))
 _EMERG = ('НАЖАТА КНОПКА АВАРИЙНОЙ ОСТАНОВКИ!', _label, 28)
 STRIPS = alarm_strip(10061, *_EMERG) + alarm_strip(10030, 'ЗАТОПЛЕНИЕ ПРИБОРА!', _label) + alarm_strip(10061, *_EMERG, blink=True)
 
-def has_own_status(els):      # «Анализ»: its own status rows (Сушка + 3x30101) at the bottom
-    return any('<LabelContent>Сушка</LabelContent>' in p and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380 for p in els)
+def has_own_status(els):
+    return any(('<LabelContent>Задано</LabelContent>' in p or '<LabelContent>Сушка</LabelContent>' in p)
+               and float((re.search(r'<Y>([\d.]+)</Y>', p) or [0, '0'])[1]) >= 380 for p in els)
 
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(os.path.join(OUT, 'HMI', 'Frame', 'Basic'))

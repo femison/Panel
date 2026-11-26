@@ -16,12 +16,23 @@ for dev, name in [(False, 'loc'), (True, 'dev')]:
 exe = '.exe' if os.name == 'nt' else ''
 import shutil
 CC = ['gcc'] if shutil.which('gcc') else [sys.executable, '-m', 'ziglang', 'cc']   # pip install ziglang
-for h in ['h7', 'h8', 'h9', 'h10']:
+for h in ['h7', 'h8', 'h9', 'h10', 'h11']:
     out = os.path.join(T, 'z_' + h + exe)
     os.makedirs(os.path.join(T, 'usb_test'), exist_ok=True)
     r = subprocess.run(CC + ['-w', '-I', T, '-DUSB_DIR1="usb_test"', '-DUSB_DIR2="usb_none"', '-DUSB_NO_SYNC', '-o', out] + [os.path.join(T, f) for f in [h + '.c', 'two.c', 'pr_loc.c', 'pr_dev.c']])
     if r.returncode: sys.exit('compile failed: ' + h)
-    res = subprocess.run([out], cwd=T, capture_output=True)
+    if h == 'h11':
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as work:
+            folder = Path(work) / 'usb_test' / 'Protocols'
+            folder.mkdir(parents=True)
+            sample = (Path(T).parents[1] / 'Docs/Protocols/Окраска_1.csv').read_text(encoding='utf-8-sig')
+            (folder / 'A.csv').write_bytes(b'\xef\xbb\xbf' + sample.replace('\n', '\r\n').encode())
+            (folder / 'B.csv').write_text(sample.replace(';3;;60;', ';256;;60;'), encoding='utf-8')
+            res = subprocess.run([out], cwd=work, capture_output=True)
+    else:
+        res = subprocess.run([out], cwd=T, capture_output=True)
     open(os.path.join(T, 'out_%s.txt' % h), 'wb').write(res.stdout)
     if res.returncode:
         sys.exit('%s failed (%d): %s' % (h, res.returncode, res.stderr.decode(errors='replace')))

@@ -1,6 +1,21 @@
 import re, sys, os, html, uuid
 
 STR = {
+ 'S_USB_NONE': 'Нет CSV в папке Protocols на USB',
+ 'S_USB_PICK': 'Сначала нажмите «Файл USB»',
+ 'S_USB_READ': 'Ошибка чтения файла USB',
+ 'S_USB_ROW': 'Строка ',
+ 'S_USB_HEAD': 'заголовок CSV',
+ 'S_USB_COL': 'нужно 5 полей',
+ 'S_USB_OP': 'неверная операция',
+ 'S_USB_ARG': 'проверьте ID и температуру',
+ 'S_USB_TIME': 'неверное время',
+ 'S_USB_DT': 'неверный допуск',
+ 'S_USB_SIZE': 'слишком длинная строка',
+ 'S_USB_COUNT': 'должно быть 1-20 шагов',
+ 'S_USB_REPLACE': 'Замена: нажмите «Импорт» повторно',
+ 'S_USB_BASE': 'Выберите пользовательскую ячейку',
+ 'S_USB_PREVIEW': 'Проверьте шаги и нажмите «Сохранить»',
  'S_DEGC': ' °C',
  'S_MIN': ' мин',
  'S_SEC': ' с',
@@ -254,6 +269,14 @@ def c_arrays():
 
 def source(dev=True):
     s = open(os.path.join(os.path.dirname(__file__), 'pr_main.c.in')).read()
+    importer = ''
+    if not dev:
+        with open(os.path.join(os.path.dirname(__file__), 'usb_import.c.in'), encoding='utf-8') as f:
+            importer = f.read()
+        # The vendor macro compiler requires ASCII source even for UTF-8 file data.
+        importer = re.sub(r'[^\x00-\x7f]', lambda m: ''.join('\\%03o' % b for b in m[0].encode()), importer)
+        s = s.replace('#include <macro.h>', '#include <macro.h>\n#include <dirent.h>\n#include <string.h>')
+    s = s.replace('/*@@USB_IMPORT@@*/', importer)
     s = s.replace('/*@@STRINGS@@*/', '#define DEVMACRO %d\n' % (1 if dev else 0) + c_arrays())
     if not dev:   # pr_main: no controller addresses at all
         s = re.sub(r'/\*DEV\{\*/.*?/\*\}DEV\*/\n', '', s, flags=re.S)

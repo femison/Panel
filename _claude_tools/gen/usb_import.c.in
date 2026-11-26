@@ -1,0 +1,168 @@
+/* USB protocol import, included in the local macro only. */
+static const char *const usb_dirs[] = {USB_DIR1 "/Protocols", USB_DIR2 "/Protocols"};
+
+static int usb_name(const char *file, u16 *name)
+{
+    const unsigned char *p = (const unsigned char *)file;
+    int n = 0, len = strlen(file);
+    if (len < 5 || len >= 49 || file[len-4] != '.' ||
+        (file[len-3] | 32) != 'c' || (file[len-2] | 32) != 's' || (file[len-1] | 32) != 'v') return 0;
+    while (p < (const unsigned char *)file + len - 4) {
+        int ch = *p++;
+        if ((ch == 0xd0 || ch == 0xd1) && (*p & 0xc0) == 0x80)
+            ch = ((ch & 31) << 6) | (*p++ & 63);
+        else if (!(ch == ' ' || ch == '-' || ch == '_' || (ch >= '0' && ch <= '9') ||
+                   (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))) return 0;
+        if (n == NAMEW) return 0;
+        name[n++] = (u16)ch;
+    }
+    while (n < NAMEW) name[n++] = 0;
+    return 1;
+}
+static void usb_selected(char *file)
+{
+    int i;
+    for (i = 0; i < 48; i++) file[i] = (char)ui_get(U_USBFILE+i);
+    file[48] = 0;
+}
+static void usb_next(void)
+{
+    char current[49], first[49] = "", next[49] = "";
+    u16 name[NAMEW];
+    int d, i, slot;
+    usb_selected(current);
+    ui_set(U_PEND, 0);
+    for (d = 0; d < 2; d++) {
+        DIR *dir = opendir(usb_dirs[d]);
+        struct dirent *entry;
+        if (!dir) continue;
+        while ((entry = readdir(dir)) != NULL) {
+            const char *f = entry->d_name;
+            if (!usb_name(f, name)) continue;
+            if (!*first || strcmp(f, first) < 0) strcpy(first, f);
+            if (strcmp(f, current) > 0 && (!*next || strcmp(f, next) < 0)) strcpy(next, f);
+        }
+        closedir(dir);
+        if (*first) break;
+    }
+    if (!*first) { ui_set(U_USBFILE, 0); lmsg(S_USB_NONE); return; }
+    if (!*next) strcpy(next, first);
+    for (i = 0; i <= (int)strlen(next); i++) ui_set(U_USBFILE+i, (unsigned char)next[i]);
+    ui_set(U_USBFILE+49, d);
+    slot = find_free();
+    ui_set(U_SEL, slot < 0 ? NOSEL : slot);
+    if (slot >= 0) ui_set(U_TOP, slot - slot % LROWS);
+    usb_name(next, name);
+    ln_clear(); ln_c('U'); ln_c('S'); ln_c('B'); ln_c(':'); ln_c(' ');
+    ln_name(name, NAMEW); ln_out(U_LMSG, MSGW);
+}
+
+/* Return -1 for an invalid or overflowing unsigned decimal field. */
+static int usb_number(const char *p)
+{
+    int value = 0;
+    if (!*p) return -1;
+    while (*p) {
+        if (*p < '0' || *p > '9') return -1;
+        value = value * 10 + (*p++ - '0');
+        if (value > 65535) return -1;
+    }
+    return value;
+}
+static int usb_temp(char *p)
+{
+    char *fraction = strpbrk(p, ".,");
+    int tenths = 0, degrees;
+    if (fraction) {
+        *fraction++ = 0;
+        if (fraction[0] < '0' || fraction[0] > '9' || fraction[1]) return -1;
+        tenths = fraction[0] - '0';
+    }
+    degrees = usb_number(p);
+    return degrees < 0 ? -1 : degrees * 10 + tenths;
+}
+static const u16 *usb_step(char *row, u16 *draft)
+{
+    char *field[5], *sep;
+    int i, type, param, time, dt;
+    field[0] = row;
+    for (i = 1; i < 5; i++) {
+        sep = strchr(field[i-1], ';');
+        if (!sep) return S_USB_COL;
+        *sep = 0; field[i] = sep+1;
+    }
+    if (strchr(field[4], ';')) return S_USB_COL;
+    if (!strcmp(row, "Реагент")) {
+        type = T_REAG; param = usb_number(field[1]);
+        if (*field[2] || param < 1 || param > 255) return S_USB_ARG;
+    } else if (!strcmp(row, "Промывка")) {
+        type = T_WASH; param = 0;
+        if (*field[1] || *field[2]) return S_USB_ARG;
+    } else if (!strcmp(row, "Сушка")) {
+        type = T_DRY; param = usb_temp(field[2]);
+        if (*field[1] || param < TEMPC_MIN*10 || param > TEMPC_MAX*10) return S_USB_ARG;
+    } else return S_USB_OP;
+    time = usb_number(field[3]); dt = usb_number(field[4]);
+    if (time < 1) return S_USB_TIME;
+    if (dt < 0) return S_USB_DT;
+    sl_step(draft, type, param, time);
+    draft[S_STEP+(draft[S_CNT]-1)*4+3] = (u16)dt;
+    return NULL;
+}
+static const u16 *usb_parse(FILE *f, u16 *draft, int *line)
+{
+    char row[192], *p;
+    int c, n;
+    const u16 *err;
+    for (*line = 1; ; (*line)++) {
+        n = 0;
+        while ((c = fgetc(f)) != EOF && c != '\n') {
+            if (n == sizeof(row)-1 || c == 0) return S_USB_SIZE;
+            row[n++] = (char)c;
+        }
+        if (ferror(f)) return S_USB_READ;
+        if (!n && c == EOF) break;
+        if (n && row[n-1] == '\r') n--;
+        row[n] = 0;
+        if (*line == 1) {
+            p = row;
+            if (!strncmp(p, "\xef\xbb\xbf", 3)) p += 3;
+            if (strcmp(p,"Операция;ID реагента;Температура °C;Время с;Допуск с")) return S_USB_HEAD;
+        } else {
+            if (draft[S_CNT] == MAXST) return S_USB_COUNT;
+            err = usb_step(row, draft);
+            if (err) return err;
+        }
+        if (c == EOF) break;
+    }
+    return draft[S_CNT] ? NULL : S_USB_COUNT;
+}
+static void usb_open(void)
+{
+    char file[49], path[128];
+    u16 name[NAMEW];
+    int line, drive = ui_get(U_USBFILE+49), slot = ui_get(U_SEL);
+    const u16 *err;
+    FILE *f;
+    usb_selected(file);
+    if (drive > 1 || !usb_name(file, name)) { lmsg(S_USB_PICK); return; }
+    if (slot >= NSLOT) { lmsg(S_M_FULL); return; }
+    rd_slot(slot, g_slot);
+    if (slot < BASEN || (g_slot[S_FLG] & F_BASE)) { lmsg(S_USB_BASE); return; }
+    if ((g_slot[S_FLG] & F_USED) && !confirm(C_USB_OPEN, slot)) { lmsg(S_USB_REPLACE); return; }
+    sprintf(path, "%s/%s", usb_dirs[drive], file);
+    f = fopen(path, "rb");
+    if (!f) { lmsg(S_USB_READ); return; }
+    wclr(g_buf, SLOTW);
+    err = usb_parse(f, g_buf, &line);
+    fclose(f);
+    if (err) {
+        ln_clear(); ln_s(S_USB_ROW); ln_n(line,1); ln_c(':'); ln_c(' '); ln_s(err);
+        ln_out(U_LMSG, MSGW); return;
+    }
+    g_buf[S_FLG] = F_USED;
+    sl_name(g_buf, name);
+    wr_buf();
+    ed_open(slot, M_EDIT, 1, S_USB_PREVIEW);
+    ui_set(U_WSW, 74);
+}
