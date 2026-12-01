@@ -275,7 +275,8 @@ def source(dev=True):
             importer = f.read()
         # The vendor macro compiler requires ASCII source even for UTF-8 file data.
         importer = re.sub(r'[^\x00-\x7f]', lambda m: ''.join('\\%03o' % b for b in m[0].encode()), importer)
-        s = s.replace('#include <macro.h>', '#include <macro.h>\n#include <dirent.h>\n#include <string.h>')
+        # ONI macro.h defines DIR as char. Use the platform directory type here.
+        s = s.replace('#include <macro.h>', '#include <macro.h>\n#undef DIR\n#include <dirent.h>\n#include <string.h>')
     s = s.replace('/*@@USB_IMPORT@@*/', importer)
     s = s.replace('/*@@STRINGS@@*/', '#define DEVMACRO %d\n' % (1 if dev else 0) + c_arrays())
     if not dev:   # pr_main: no controller addresses at all
