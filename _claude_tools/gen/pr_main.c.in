@@ -1238,6 +1238,7 @@ static void an_panel(int r)
     ln_clear(); ln_s(S_A_RACK); ln_n(r + 1, 1); ln_s(S_A_DASH);
     if (!ui_get(U_AREAD)) ln_s(S_A_UNKNOWN);
     else if (t == CS_SENT && !rs_work(rs(r, 0))) ln_s(S_A_SENT);
+    else if (rs_ok() && rs(r, 0) == RS_ERROR) ln_s(rs(r, 2) || rs(r, 6) == 31 ? S_A_ENDCODE : S_A_REJECTED);
     else if (rs_ok() && rs(r, 0) <= RS_ERROR) ln_s(RSTXT[rs(r, 0)]);
     else if (t == CS_NONE) ln_s(S_A_IDLE);
     else if (t == CS_SENT) ln_s(S_A_SENT);
@@ -1256,7 +1257,9 @@ static void an_panel(int r)
     an_line(r, 1);
     /* line 2: progress or estimate */
     ln_clear();
-    if (an_paused(r)) ln_s(S_A_PAUSEHINT);
+    if ((rs_ok() && rs(r, 6) == 31) || (cs_state(v) == CS_ERR && cs_err(v) == 31)) ln_s(S_A_TIMEHINT);
+    else if (rs_ok() && rs(r, 0) == RS_ERROR && rs(r, 2)) ln_s(S_A_ENDHINT);
+    else if (an_paused(r)) ln_s(S_A_FIXRESUME);
     else if (rs_ok() && rs_work(rs(r, 0))) {          /* 25% step 3/7, phase, time left of the soak */
         ln_s(S_SH); ln_n(rs(r, 2), 1);
         if (sel < NSLOT) { ln_c('/'); ln_n(g_st[sel * SLOTW + S_CNT], 1); }
@@ -1282,15 +1285,14 @@ static void an_status_msg(int r)       /* line 3 on refresh: error / resume / ca
     } else if (g_cv[R_RR] == RACK_ID(r) && cs_state(g_cv[R_RC]) == CS_ERR && an_paused(r)) {
         ln_cerr(cs_err(g_cv[R_RC]));
     } else if (rs_ok() && rs(r, 0) == RS_PAUSE) {
-        ln_cerr(rs(r, 6));                    /* reason of the pause (3x30306) */
+        ln_cerr(rs(r, 6)); /* live pause reason, independent of START */
     } else if (rs_ok() && rs(r, 0) == RS_ERROR) {
-        n = cs_err(v) ? cs_err(v) : rs(r, 6);
-        if (rs(r, 7)) { ln_s(S_X); ln_n(n, 1); ln_s(S_A_REAGID); ln_n(rs(r, 7), 1); }   /* 3x30307: ID of the reagent */
-        else ln_cerr(n);
+        n = rs(r, 6) ? rs(r, 6) : cs_err(v);
+        ln_cerr(n);
     } else if (rs_ok() && rs_work(rs(r, 0))) {
         ln_s(S_A_PLACE); ln_place(rs(r, 4));
     } else if ((cs_state(v) == CS_ERR && cs_err(v) != E_INTERRUPTED) || an_paused(r)) {
-        ln_cerr(cs_err(v));                  /* error of a finished command / reason of the pause */
+        ln_cerr(cs_err(v));
     }
     an_line(r, 3);
 }
@@ -1429,6 +1431,9 @@ static void an_abort(int r)          /* confirmed in B_78 */
 
 static void an_resume(int r)
 {
+    if ((rs_ok() && rs(r, 6) == 31) || cs_err(an_v(r)) == 31) {
+        an_rmsg(r, S_A_TIMEHINT); return;
+    }
     if (!an_paused(r)) { an_rmsg(r, S_A_M_NOPAUSE); return; }
     if (cs_busy(g_cv[R_RC])) { an_rmsg(r, S_A_M_CBUSY); return; }
     cmd_send(R_RR, RACK_ID(r), R_RC);
@@ -1445,6 +1450,9 @@ static void an_logic(int cmd)
         an_status_msg(0); an_status_msg(1);
         break;
     case C_AN_TICK:                    /* timer: rack panels and percent only, the message lines stay */
+        for (n = 0; n < 2; n++)
+            if (an_paused(n) || (rs_ok() && rs(n, 0) == RS_ERROR) || cs_state(an_v(n)) == CS_ERR)
+                an_status_msg(n);
         break;
     case C_AN_CHOOSE:
         ui_set(U_ALCUR, an_sel(r));
