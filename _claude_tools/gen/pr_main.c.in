@@ -273,7 +273,7 @@
 #define U_CVOK   2232     /* 1 = cache valid */
 #define U_NREAG  2233     /* status bar of B_6: reagent positions with an ID (shown as a number) */
 #define U_NBATH  2234     /* status bar of B_6: baths with a reagent ID (4x40200..40216 != 0) */
-#define NBATH    17
+#define NBATH    15
 /* reagent page B_3 (+ popup B_80) */
 #define U_RDEV   2250     /* 7: reagent IDs read from the controller 4x40300..40306 */
 #define U_RDOK   2257     /* 1 = U_RDEV was read */
@@ -2033,7 +2033,7 @@ static void ps_logic(int cmd)
 
 /* ---------- object window B_82: coordinates of a bath / block, manipulator steps ---------- */
 static int ob_obj(void) { int o = ui_get(U_OBJ); return o < NOBJ ? o : 0; }
-static int ob_isbath(void) { return ob_obj() < 17; }
+static int ob_isbath(void) { return ob_obj() < NBATH; }
 static int ob_changed(void)
 {
     int i;

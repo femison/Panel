@@ -433,7 +433,7 @@ def coils_not_in_firmware():
     return out
 COILS_NOT_IN_FIRMWARE = coils_not_in_firmware()
 STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
-NBATH = 17
+NBATH = 15
 RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
 U_NREAG, U_NBATH = 2233, 2234      # counters written by the macro (pr_main.c.in U_NREAG / U_NBATH)
 
@@ -1242,7 +1242,7 @@ def build_baths():
     static_text(w, 5, 0, 200, 30, 'Ванночки', 16, align='Left')
     button(w, 366, 0, 109, 30, 'Гл. меню', [a_window(WIN_MAIN)], 14)
     cw, gap = 76, 2
-    for k in range(18):
+    for k in range(NBATH + 1):
         X, Y = 5 + (k % 6) * (cw + gap), 33 + (k // 6) * (TILE_HL + 1)
         if k < NBATH:
             bath_tile(w, X, Y, cw, k + 1, [a_window(BATH_WINDOWS[k])], liquid=True)
@@ -1261,6 +1261,7 @@ def build_blocks():
     button(w, 366, 0, 109, 30, 'Назад', [a_window(WIN_SERV)], 14)
     cw, gap = 64, 3
     for k in range(21):
+        if k in (15, 16): continue  # retired baths; preserve block indices
         X, Y = 5 + (k % 7) * (cw + gap), 33 + (k // 7) * (TILE_H + 1)
         if k < NBATH:
             bath_tile(w, X, Y, cw, k + 1, obj_actions(k))
@@ -1268,7 +1269,7 @@ def build_blocks():
             bg(w, X, Y, cw, 41, fill='#FFFFF2B8')
             static_text(w, X, Y + 1, cw, 20, 'Штатив', 11)
             static_text(w, X, Y + 20, cw, 20, str(k - 16), 12)
-            lamp(w, X, Y + 41, cw, 19, 10020 + k - NBATH, RID_1X, ('нет', 'на месте'), L_FREE, L_OK, size=9)
+            lamp(w, X, Y + 41, cw, 19, 10020 + k - 17, RID_1X, ('нет', 'на месте'), L_FREE, L_OK, size=9)
             button(w, X, Y, cw, TILE_H, '', obj_actions(k), transparent=True)
         else:
             name_tile(w, X, Y, cw, [['Сушилка'], ['Промыв-', 'ка']][k - 19], ['#FFFFD0C8', '#FFD0D8FF'][k - 19], obj_actions(k), 11)
@@ -1298,7 +1299,7 @@ def patch_baths():
         if busy % 10 in e and xy(e) == (73, 141):
             keep[i] = e.replace(busy % 10, busy % 18)
     allx = ''.join(keep)
-    for n in range(17):
+    for n in range(NBATH):
         assert allx.count(busy % (10 + n)) == 1, 'bath %d busy indicator' % (n + 1)
         assert allx.count('<MainAddress>%d</MainAddress><RegisterId>%d</RegisterId>' % (30200 + n, RID_3X)) == 1, 'bath %d state' % (n + 1)
     a, b = s.index('<Graphicses>') + 12, s.rindex('</Graphicses>')
