@@ -120,8 +120,8 @@ def build_page(source, spec, group, index, rows, nav_template):
     for row, address in enumerate(range(first, last)):
         label, field = rows[address]
         y = 46 + row * 45
-        output.extend([font(place(label, 8, y, 520, 42), 16),
-                       font(place(field, 536, y, 256, 42), 19)])
+        output.extend([fresh(font(place(label, 8, y, 520, 42), 16), uid, f"row-{address}-label"),
+                       fresh(font(place(field, 536, y, 256, 42), 19), uid, f"row-{address}-field")])
 
     for slot, neighbor, x in (("prev", index - 1, 328), ("next", index + 1, 488)):
         if not 0 <= neighbor < len(group):

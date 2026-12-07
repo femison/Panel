@@ -273,7 +273,7 @@
 #define U_CVOK   2232     /* 1 = cache valid */
 #define U_NREAG  2233     /* status bar of B_6: reagent positions with an ID (shown as a number) */
 #define U_NBATH  2234     /* status bar of B_6: baths with a reagent ID (4x40200..40216 != 0) */
-#define NBATH    15
+#define NBATH    17
 /* reagent page B_3 (+ popup B_80) */
 #define U_RDEV   2250     /* 7: reagent IDs read from the controller 4x40300..40306 */
 #define U_RDOK   2257     /* 1 = U_RDEV was read */
@@ -425,10 +425,10 @@ static u16 g_bath[NBATH];     /* reagent ID in bath 1..17 (4x40200..), read on C
 static int g_rg_write;        /* 1 = write g_reag to 4x40300.. (only by "Set" / "Yes") */
 /* registers of the service pages: offset from 4x40000 (Modbus map), in the order of the window rows */
 static const unsigned char PAR_OFF[2][PAR_MAX] = {
-    { 100, 101, 102, 103, 104, 105, 106, 107, 108, 90, 91, 92 },               /* settings */
+    { 100, 101, 102, 103, 104, 105, 106, 107, 108, 90, 91, 92, 97, 98, 99, 114, 115, 116, 117, 118, 119, 120, 121 },               /* settings */
     { 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 24, 25,                          /* parameters, page 1 */
       93, 94, 95, 96, 109, 110, 111, 112, 113, 26, 27 } };                              /* page 2 (+ 12.11: Z fill, dT, PID) */
-static const unsigned char PAR_N[2] = { 12, 23 };
+static const unsigned char PAR_N[2] = { 23, 23 };
 static int g_ps_write;        /* 1 = write the changed registers of page U_PPAGE */
 static int g_ob_write;        /* 1 = write X, Y (+ ID) of object U_OBJ */
 static int g_mv_write;        /* 1 = write g_mv to 4x41001..41003, then 0xFFFF to 4x41004 */

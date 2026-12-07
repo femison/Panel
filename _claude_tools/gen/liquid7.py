@@ -58,7 +58,7 @@ x0 = (800 - COLS * TW - (COLS - 1) * GAP) / 2
 new = [font(place(re.sub(r'<LabelContent>[^<]*</LabelContent>',
                          '<LabelContent>Голубой — в ванночке есть жидкость, серый — нет</LabelContent>', LABEL),
                   x0, 48, COLS * TW + (COLS - 1) * GAP, 34), 18)]
-for k in range(15):
+for k in range(17):
     new.append(tile(k + 1, round(x0 + (k % COLS) * (TW + GAP), 2), Y0 + (k // COLS) * RSTEP))
 assert Y0 + 2 * RSTEP + TH <= 345
 

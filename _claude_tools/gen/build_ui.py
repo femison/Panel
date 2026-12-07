@@ -433,7 +433,7 @@ def coils_not_in_firmware():
     return out
 COILS_NOT_IN_FIRMWARE = coils_not_in_firmware()
 STATUS_ROW2 = [r for r in STATUS_ROW2 if not (r[2] == RID_0X and r[1] in COILS_NOT_IN_FIRMWARE)]
-NBATH = 15
+NBATH = 17
 RID_SRB, SRB_MUTE = 257, 10010      # system bits; SRB10010 = buzzer mute
 U_NREAG, U_NBATH = 2233, 2234      # counters written by the macro (pr_main.c.in U_NREAG / U_NBATH)
 
@@ -1261,7 +1261,6 @@ def build_blocks():
     button(w, 366, 0, 109, 30, 'Назад', [a_window(WIN_SERV)], 14)
     cw, gap = 64, 3
     for k in range(21):
-        if k in (15, 16): continue  # retired baths; preserve block indices
         X, Y = 5 + (k % 7) * (cw + gap), 33 + (k // 7) * (TILE_H + 1)
         if k < NBATH:
             bath_tile(w, X, Y, cw, k + 1, obj_actions(k))
